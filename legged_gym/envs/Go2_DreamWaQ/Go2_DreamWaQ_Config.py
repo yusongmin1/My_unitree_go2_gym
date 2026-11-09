@@ -21,7 +21,7 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         env_spacing = 3.  # not used with heightfields/trimeshes 
         send_timeouts=True
     class terrain:
-        mesh_type = 'plane' # "heightfield" # none, plane, heightfield or trimesh
+        mesh_type = 'trimesh' # "heightfield" # none, plane, heightfield or trimesh
         horizontal_scale = 0.1 # [m]
         vertical_scale = 0.005 # [m]
         border_size = 50 # [m]
@@ -61,7 +61,7 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             heading = [-3.14, 3.14]
 
     class init_state( LeggedRobotCfg.init_state ):
-        pos = [0.0, 0.0, 1.0] # x,y,z [m]  # drop from air
+        pos = [0.0, 0.0, 0.42] # x,y,z [m]
         rot = [0.0, 0.0, 0.0, 1.0] # x,y,z,w [quat]
         lin_vel = [0.0, 0.0, 0.0]  # x,y,z [m/s]
         ang_vel = [0.0, 0.0, 0.0]  # x,y,z [rad/s]
@@ -96,8 +96,8 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         file = '{LEGGED_GYM_ROOT_DIR}/resources/robots/go2/urdf/go2.urdf'
         name = "go2"
         foot_name = "foot"
-        penalize_contacts_on = ["thigh", "calf","base"]
-        terminate_after_contacts_on = []
+        penalize_contacts_on = ["thigh", "calf",]
+        terminate_after_contacts_on = ["base"]
         disable_gravity = False
         collapse_fixed_joints = True # merge bodies connected by fixed joints. Specific fixed joints can be kept by adding " <... dont_collapse="true">
         fix_base_link = False # fixe the base of the robot
@@ -139,15 +139,10 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         randomize_pd_gains = True
         stiffness_multiplier_range = [0.9, 1.1]  
         damping_multiplier_range = [0.9, 1.1]    
-        torque_multiplier_range=[0.9,1.1]
+        torque_multiplier_range=[0.8,1.2] 
 
         randomize_motor_zero_offset = True
         motor_zero_offset_range = [-0.035, 0.035] # Offset to add to the motor angles
-
-        disturbance = True
-        disturbance_range = [-30.0, 30.0]
-        disturbance_interval = 8 
-        
         delay = True  # HIMLoco 式 action delay：0~decimation 子步内随机切换点
     class rewards:
         soft_dof_pos_limit = 0.9 # percentage of urdf limits, values above this limit are penalized
@@ -159,24 +154,23 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             tracking_ang_vel = 0.75
             lin_vel_z = -2.0
             ang_vel_xy = -0.05
-            orientation = 1.0
-            base_height=-2.0
-            # torques = -0.0001#
+            orientation = -0.2
+            base_height=-5.0
+            torques = -0.0001#
             dof_acc = -2.5e-7#-7
             # collision = -1.
             action_rate = -0.01
             # feet_air_time =  1.0
             # stand_still=-0.5
             dof_pos_limits=-2.0
-            # action_smoothness = -0.01
-            # stumble = -0.5
-            # foot_clearance=-0.01
+            action_smoothness = -0.01
+            stumble = -0.1
+            foot_clearance=-0.5
             hip_pos=-0.1
             # joint_power=-2e-5
-            # rear_hip_limit = -1. # 后腿（RL/RR）髋关节 >0.4 或 <-0.4 rad 时 -1 惩罚
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
-        base_height_target = 0.40
+        base_height_target = 0.38
         max_contact_force = 120. # forces above this value are penalized
         clearance_height_target = -0.20
     class normalization:
@@ -189,7 +183,6 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         clip_observations = 100.
         clip_actions = 100.
         contact_force_range = [0.0, 50.0]
-
     class noise:
         add_noise = True
         noise_level = 1.0 # scales other values

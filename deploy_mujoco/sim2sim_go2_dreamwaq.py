@@ -11,17 +11,32 @@ from scipy.spatial.transform import Rotation as R
 from legged_gym import LEGGED_GYM_ROOT_DIR
 import torch
 import time
-import matplotlib
-matplotlib.use('TkAgg')  # 本机 Qt 的 xcb 插件不可用，强制使用 Tk 后端
-import matplotlib.pyplot as plt
 from viewer_utils import VelocityArrowViewer
+
+_PLOT_ENABLED = False  # 平时关掉绘图；命令行 --plot 时才开启
+
+if _PLOT_ENABLED:
+    import matplotlib
+    matplotlib.use('TkAgg')  # 本机 Qt 的 xcb 插件不可用，强制使用 Tk 后端
+    import matplotlib.pyplot as plt
+
+
+def enable_plot():
+    """--plot 时调用：导入 matplotlib 并打开绘图开关。"""
+    global _PLOT_ENABLED, plt
+    if _PLOT_ENABLED:
+        return
+    import matplotlib
+    matplotlib.use('TkAgg')
+    import matplotlib.pyplot as plt
+    _PLOT_ENABLED = True
 
 
 class HipAnglePlotter:
     """实时滚动绘制四条腿髋关节（hip）角度曲线。
 
     MuJoCo 关节顺序为 FL, FR, RL, RR，每条腿 [hip, thigh, calf]，
-    因此髋关节索引为 [0, 3, 6, 9]。
+    因此髋关节索引为 [0, 3, 6, 9]。仅在 --plot 时启用。
     """
     HIP_IDX = [0, 3, 6, 9]
     LABELS = ['FL hip', 'FR hip', 'RL hip', 'RR hip']
@@ -33,6 +48,10 @@ class HipAnglePlotter:
             window_s: 曲线滚动窗口长度 [s]
             refresh_every: 每多少个仿真步刷新一次绘图（10 步 = 20Hz）
         """
+        self.enabled = False
+        if not _PLOT_ENABLED:
+            return
+        self.enabled = True
         self.refresh_every = refresh_every
         self.max_points = max(2, int(window_s / (dt * refresh_every)))
         self.t_buf = deque(maxlen=self.max_points)
@@ -60,6 +79,8 @@ class HipAnglePlotter:
 
     def update(self, t, q):
         """每个仿真步调用一次：缓存数据，按 refresh_every 频率重绘。"""
+        if not self.enabled:
+            return
         self.t_buf.append(float(t))
         self.q_buf.append(np.asarray(q)[self.HIP_IDX].copy())
         self._count += 1
@@ -74,6 +95,8 @@ class HipAnglePlotter:
         plt.pause(0.001)
 
     def close(self):
+        if not self.enabled:
+            return
         plt.close(self.fig)
 
 # 命令最大值：前进速度 1.5
@@ -258,7 +281,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Deployment script.')
     parser.add_argument('--load_model', type=str, default=f'{LEGGED_GYM_ROOT_DIR}/logs/go2_dreamwaq/exported/policies/policy_dwaq.pt',help='Run to load from.')
     parser.add_argument('--terrain', action='store_true', help='terrain or plane')
+    parser.add_argument('--plot', action='store_true', help='开启髋关节角度实时曲线（默认关闭）')
     args = parser.parse_args()
+    if args.plot:
+        enable_plot()
 
     class Sim2simCfg(Go2_DreamWaQ_Cfg_Yu):
         class sim_config:

@@ -216,7 +216,7 @@ class Go2_Cts_Robot(BaseTask):
         self.base_lin_vel[env_ids] = quat_rotate_inverse(self.base_quat[env_ids], self.root_states[env_ids, 7:10])
         self.base_ang_vel[env_ids] = quat_rotate_inverse(self.base_quat[env_ids], self.root_states[env_ids, 10:13])
         #这里要把全局坐标系下的速度和角速度都转换到局部坐标系下，控制前进是控制向基座坐标系下的前进方向，而不是全局坐标系下的前进方向
-        self.obs_hist_buf[env_ids]=0
+        self.obs_hist_buf[env_ids] = 0
     def compute_reward(self):
         """ Compute rewards
             Calls each reward function which had a non-zero scale (processed in self._prepare_reward_function())
@@ -268,6 +268,7 @@ class Go2_Cts_Robot(BaseTask):
         # 最后：actor 观测加噪（out-of-place，不影响上面已拼好的 critic）
         if self.add_noise:
             self.obs_buf = self.obs_buf + (2 * torch.rand_like(self.obs_buf) - 1) * self.noise_scale_vec * self.cfg.noise.noise_level
+
     def create_sim(self):
         """ Creates simulation, terrain and evironments
         """
@@ -275,7 +276,7 @@ class Go2_Cts_Robot(BaseTask):
         self.sim = self.gym.create_sim(self.sim_device_id, self.graphics_device_id, self.physics_engine, self.sim_params)
         mesh_type = self.cfg.terrain.mesh_type
         if mesh_type in ['heightfield', 'trimesh']:
-            self.terrain =  Terrain(self.cfg.terrain)
+            self.terrain = Terrain(self.cfg.terrain)
         if mesh_type == 'plane':
             self._create_ground_plane()
         elif mesh_type == 'heightfield':

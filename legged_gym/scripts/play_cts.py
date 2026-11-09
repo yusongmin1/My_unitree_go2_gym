@@ -94,7 +94,7 @@ def play(args):
 
 if __name__ == '__main__':
     EXPORT_POLICY = True
-    RECORD_FRAMES = True
+    RECORD_FRAMES = False  # True 时每 2 步同步截图存 PNG，viewer 会非常慢；仅录视频时打开
     MOVE_CAMERA = False
     args = get_args()
     play(args)
