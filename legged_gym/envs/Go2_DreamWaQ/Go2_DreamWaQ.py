@@ -1109,3 +1109,16 @@ class Go2_DreamWaQ_Robot(BaseTask):
             self.dof_pos[:, hip_joint_indices] - 
             self.default_dof_pos[:, hip_joint_indices]), dim=-1)
         return dof_pos_error
+
+    def _reward_feet_slip(self):
+        """ Penalize xy velocity of feet that are in contact with the ground (slipping).
+        """
+        contact = self.contact_forces[:, self.feet_indices, 2] > 1.
+        # xy lin vel of feet in world frame
+        foot_vel_xy = torch.square(torch.norm(self.feet_vel[:, :, 0:2], dim=2).view(self.num_envs, -1))
+        return torch.sum(contact * foot_vel_xy, dim=1)
+
+
+
+    def _reward_joint_power(self):
+        return torch.sum(torch.abs(self.torques[:, :] * self.dof_vel[:, :]), dim=1)

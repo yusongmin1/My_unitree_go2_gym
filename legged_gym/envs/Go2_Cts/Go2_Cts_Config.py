@@ -4,8 +4,8 @@ class Go2_Cts_Cfg_Yu( LeggedRobotCfg ):
     class env:
         num_envs = 8192
         num_observations = 45
-        num_privileged_obs = 236  # =3(线速度)+42(域随机)+4(足接触)+187(地形)
-        num_critic_obs=281  # =45(obs)+236(privileged_buf)
+        num_privileged_obs = 226  # =3(线速度)+12(dof_acc)+12(torques)+12(足端接触力xyz)+187(地形)
+        num_critic_obs = 271  # =45(obs)+226(privileged_buf)
         num_obs_hist=5 #  10帧正常的观测
 
         num_history_obs=num_obs_hist*num_observations
@@ -45,13 +45,18 @@ class Go2_Cts_Cfg_Yu( LeggedRobotCfg ):
         slope_treshold = 0.75 # slopes above this threshold will be corrected to vertical surfaces
     class commands:
         curriculum = True
-        max_curriculum = 2.0
+        smooth_max_lin_vel_x = 2.0
+        smooth_max_lin_vel_y = 1.0
+        non_smooth_max_lin_vel_x = 1.5
+        non_smooth_max_lin_vel_y = 1.0
+        curriculum_threshold = 0.75
         num_commands = 4 # default: lin_vel_x, lin_vel_y, ang_vel_yaw, heading (in heading mode ang_vel_yaw is recomputed from heading error)
         resampling_time = 10. # time before command are changed[s]
         heading_command = True # if true: compute ang vel command from heading error
+        min_norm = 0.1
         class ranges:
-            lin_vel_x = [-1.0,1.0] # min max [m/s]
-            lin_vel_y = [-1.0,1.0]   # min max [m/s]
+            lin_vel_x = [-1.0, 1.0] # min max [m/s]
+            lin_vel_y = [-0.6, 0.6] # min max [m/s]
             ang_vel_yaw = [-1, 1]    # min max [rad/s]
             heading = [-3.14, 3.14]
 
@@ -91,6 +96,7 @@ class Go2_Cts_Cfg_Yu( LeggedRobotCfg ):
         file = '{LEGGED_GYM_ROOT_DIR}/resources/robots/go2/urdf/go2.urdf'
         name = "go2"
         foot_name = "foot"
+        foot_radius = 0.022
         penalize_contacts_on = ["thigh", ]#"calf","base"
         terminate_after_contacts_on =["base"]
         disable_gravity = False
@@ -148,12 +154,12 @@ class Go2_Cts_Cfg_Yu( LeggedRobotCfg ):
         soft_torque_limit = 0.95
         class scales:
             termination = -0.0
-            tracking_lin_vel = 1.5
-            tracking_ang_vel = 0.75
+            tracking_lin_vel = 1.0
+            tracking_ang_vel = 0.5
             lin_vel_z = -2.0
             ang_vel_xy = -0.05
             orientation = -0.2
-            base_height=-5.0
+            base_height=-1.0
             torques = -0.0001#
             dof_acc = -2.5e-7#-7
             # collision = -1.
@@ -163,11 +169,13 @@ class Go2_Cts_Cfg_Yu( LeggedRobotCfg ):
             dof_pos_limits=-2.0
             action_smoothness = -0.01
             # stumble = -0.5
-            foot_clearance=-0.5
-            hip_pos=-0.1
+            feet_regulation = -0.05
+            # foot_clearance=-0.01
+            hip_pos=-0.05
+            # feet_slip=-0.2
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
-        base_height_target = 0.38
+        base_height_target = 0.35
         max_contact_force = 120. # forces above this value are penalized
         clearance_height_target = -0.20
     class normalization:
@@ -176,6 +184,9 @@ class Go2_Cts_Cfg_Yu( LeggedRobotCfg ):
             ang_vel = 0.25
             dof_pos = 1.0
             dof_vel = 0.05
+            dof_acc = 0.0025
+            torque = 0.05
+            contact_force = 0.01
             height_measurements = 5.0
             quat = 1.
         clip_observations = 100.
@@ -257,7 +268,7 @@ class Go2_Cts_PPO_Yu(LeggedRobotCfgPPO):
         max_iterations = 50000 # number of policy updates
 
         # logging
-        save_interval = 500 # check for potential saves every this many iterations
+        save_interval = 200 # check for potential saves every this many iterations
         experiment_name = 'go2_cts'
         run_name = ''
         # load and resume

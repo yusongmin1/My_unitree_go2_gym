@@ -167,7 +167,8 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             stumble = -0.1
             foot_clearance=-0.5
             hip_pos=-0.1
-            # joint_power=-2e-5
+            feet_slip = -0.5
+            joint_power=-2e-5
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
         base_height_target = 0.38
