@@ -135,7 +135,7 @@ class Go2_Cts_Cfg_Yu( LeggedRobotCfg ):
         multiplied_link_mass_range = [0.9, 1.1]
 
         randomize_base_com = True
-        added_base_com_range = [-0.05, 0.05]
+        added_base_com_range = [-0.03, 0.03]
 
         randomize_pd_gains = True
         stiffness_multiplier_range = [0.9, 1.1]  
@@ -171,8 +171,9 @@ class Go2_Cts_Cfg_Yu( LeggedRobotCfg ):
             # stumble = -0.5
             feet_regulation = -0.05
             # foot_clearance=-0.01
-            hip_pos=-0.05
+            hip_pos=-0.1
             # feet_slip=-0.2
+            # feet_y_distance = -10.0  # 前后腿左右脚 body-y 间距 < 5cm
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
         base_height_target = 0.35

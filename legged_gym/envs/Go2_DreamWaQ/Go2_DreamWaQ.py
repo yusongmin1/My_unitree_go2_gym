@@ -39,7 +39,7 @@ import torch
 from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.envs.base.base_task import BaseTask
 from legged_gym.utils.terrain import Terrain
-from legged_gym.utils.math import quat_apply_yaw, wrap_to_pi, torch_rand_sqrt_float, get_scale_shift
+from legged_gym.utils.math import quat_apply_yaw, wrap_to_pi, torch_rand_sqrt_float
 from legged_gym.utils.helpers import class_to_dict
 from legged_gym.envs.Go2_DreamWaQ.Go2_DreamWaQ_Config import Go2_DreamWaQ_Cfg_Yu
 
@@ -272,20 +272,22 @@ class Go2_DreamWaQ_Robot(BaseTask):
             self.actions
         ), dim=-1)
 
-        heights = torch.clip(
-            self.root_states[:, 2].unsqueeze(1) - 0.5 - self.measured_heights, -1, 1.0
-        ) * self.obs_scales.height_measurements
-        contact_forces_scale, contact_forces_shift = get_scale_shift(
-            self.cfg.normalization.contact_force_range
-        )
-        # Layout must match PPO_DreamWaQ vel slice: [obs | lin_vel(3) | ...]
+        # critic = 无噪声 obs + privileged（对齐 Go2_Cts）
+        # privileged: lin_vel(3)+dof_acc(12)+torques(12)+足端接触力xyz(12)+heights(187)=226
+        # 总维 45+226=271；CENet 仍用 [num_obs:num_obs+3] 取 lin_vel
+        dof_acc = (self.dof_vel - self.last_dof_vel) / self.dt
         self.privileged_obs_buf = torch.cat(
             (
                 self.obs_buf,
                 self.base_lin_vel * self.obs_scales.lin_vel,
-                (self.contact_forces.view(self.num_envs, -1) - contact_forces_shift)
-                * contact_forces_scale,
-                heights,
+                dof_acc * self.obs_scales.dof_acc,
+                self.torques * self.obs_scales.torque,
+                self.contact_forces[:, self.feet_indices, :].view(self.num_envs, -1)
+                * self.obs_scales.contact_force,
+                torch.clip(
+                    self.root_states[:, 2].unsqueeze(1) - 0.5 - self.measured_heights, -1, 1.0
+                )
+                * self.obs_scales.height_measurements,
             ),
             dim=-1,
         )
@@ -420,6 +422,9 @@ class Go2_DreamWaQ_Robot(BaseTask):
             self.measured_heights = self._get_heights()
         if self.cfg.domain_rand.push_robots and  (self.common_step_counter % self.cfg.domain_rand.push_interval == 0):
             self._push_robots()
+        # feet_regulation 用：足端相对地形高度与水平速度
+        self.foot_heights = torch.clip(
+            (self.feet_pos[:, :, 2] - self._get_foot_height() - self.cfg.asset.foot_radius), 0, 1)
         # 5% 全部命令归零（原地站立）
         all_zero_mask = torch.rand(len(env_ids), device=self.device) < 0.05
         self.commands[env_ids[all_zero_mask]] = 0.0
@@ -434,11 +439,11 @@ class Go2_DreamWaQ_Robot(BaseTask):
         """
         max_vel=1.0
         current_iter = self.common_step_counter // 24
-        if current_iter>15000 and current_iter<20000:
+        if current_iter>10000 and current_iter<15000:
             max_vel=1.2
-        if current_iter>20000 and current_iter<30000:
+        if current_iter>15000 and current_iter<20000:
             max_vel=1.4
-        if current_iter>30000:
+        if current_iter>25000:
             max_vel=1.5
         self.commands[env_ids, 0] = torch_rand_float(-max_vel, max_vel, (len(env_ids), 1), device=self.device).squeeze(1)
         self.commands[env_ids, 1] = torch_rand_float(self.command_ranges["lin_vel_y"][0], self.command_ranges["lin_vel_y"][1], (len(env_ids), 1), device=self.device).squeeze(1)
@@ -944,6 +949,28 @@ class Go2_DreamWaQ_Robot(BaseTask):
 
         return heights.view(self.num_envs, -1) * self.terrain.cfg.vertical_scale
 
+    def _get_foot_height(self):
+        """Terrain height under each foot (for feet_regulation)."""
+        if self.cfg.terrain.mesh_type == 'plane':
+            return torch.zeros(self.num_envs, len(self.feet_indices), device=self.device, requires_grad=False)
+        elif self.cfg.terrain.mesh_type == 'none':
+            raise NameError("Can't measure height with terrain mesh type 'none'")
+
+        points = self.feet_pos[:, :, :2] + self.terrain.cfg.border_size
+        points = (points / self.terrain.cfg.horizontal_scale).long()
+        px = points[:, :, 0].view(-1)
+        py = points[:, :, 1].view(-1)
+        px = torch.clip(px, 0, self.height_samples.shape[0] - 2)
+        py = torch.clip(py, 0, self.height_samples.shape[1] - 2)
+
+        heights1 = self.height_samples[px, py]
+        heights2 = self.height_samples[px + 1, py]
+        heights3 = self.height_samples[px, py + 1]
+        heights = torch.min(heights1, heights2)
+        heights = torch.min(heights, heights3)
+
+        return heights.view(self.num_envs, -1) * self.terrain.cfg.vertical_scale
+
     def _get_base_heights(self, env_ids=None):
         """ Samples heights of the terrain at required points around each robot.
             The points are offset by the base's position and rotated by the base's yaw
@@ -1118,7 +1145,13 @@ class Go2_DreamWaQ_Robot(BaseTask):
         foot_vel_xy = torch.square(torch.norm(self.feet_vel[:, :, 0:2], dim=2).view(self.num_envs, -1))
         return torch.sum(contact * foot_vel_xy, dim=1)
 
-
+    def _reward_feet_regulation(self):
+        """Penalize horizontal foot velocity when feet are close to the ground."""
+        feet_height = self.cfg.rewards.base_height_target * 0.025
+        return torch.sum(
+            torch.exp(-self.foot_heights / feet_height) *
+            torch.square(torch.norm(self.feet_vel[:, :, :2], dim=-1)),
+            dim=1)
 
     def _reward_joint_power(self):
         return torch.sum(torch.abs(self.torques[:, :] * self.dof_vel[:, :]), dim=1)

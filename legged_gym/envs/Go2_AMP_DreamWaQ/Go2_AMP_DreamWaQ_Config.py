@@ -39,8 +39,8 @@ class Go2_AMP_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         num_envs = 4096
         num_single_obs = 45 #这个是传感器可以获得到的信息
         num_observations = int(frame_stack * num_single_obs)
-        # critic 单帧特权：obs(45)+lin_vel(3)+contact(17*3=51)+heights(187) = 286（配置取 292）
-        single_num_privileged_obs = 292
+        # critic 单帧（对齐 Go2_Cts）: obs(45)+lin_vel(3)+dof_acc(12)+torques(12)+足端接触力xyz(12)+heights(187)=271
+        single_num_privileged_obs = 271
         num_privileged_obs = int(c_frame_stack * single_num_privileged_obs)  # 3 帧特权观测
         num_obs_hist=5 #  10帧正常的观测
         num_latent_dims=16
@@ -90,7 +90,7 @@ class Go2_AMP_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         heading_command = True # if true: compute ang vel command from heading error
         class ranges:
             lin_vel_x = [-1.0,1.0] # min max [m/s]
-            lin_vel_y = [-0.6,0.6]   # min max [m/s]
+            lin_vel_y = [-0.8,0.8]   # min max [m/s]
             ang_vel_yaw = [-1, 1]    # min max [rad/s]
             heading = [-3.14, 3.14]
 
@@ -199,31 +199,31 @@ class Go2_AMP_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             # collision = -1.
             action_rate = -0.01
             # feet_air_time =  1.0
-            stand_still=-0.5
+            # stand_still=-0.5
             dof_pos_limits=-2.0
             action_smoothness = -0.01
             # stumble = -0.5
-            foot_clearance=-0.5
-            # rear_hip_limit = -1. # 后腿（RL/RR）髋关节 >0.4 或 <-0.4 rad 时 -1 惩罚
-            # turn_in_place_contact = 2.0 # 原地转圈时恰好两只脚触地的奖励
-            # x_command_hip_regular=-1.0
-            hip_pos=-0.05
+            hip_pos=-0.1
+            # feet_slip = -0.2
+            feet_regulation = -0.05
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
         foot_clearance_tracking_sigma=0.01
         base_height_target = 0.35
         max_contact_force = 100. # forces above this value are penalized
-        clearance_height_target=-0.2
+        # clearance_height_target=-0.2
     class normalization:
         class obs_scales:
             lin_vel = 2.0
             ang_vel = 0.25
             dof_pos = 1.0
             dof_vel = 0.05
+            dof_acc = 0.0025
+            torque = 0.05
+            contact_force = 0.01
             height_measurements = 5.0
         clip_observations = 100.
         clip_actions = 100.
-        contact_force_range = [0.0, 50.0]
 
     class noise:
         add_noise = True

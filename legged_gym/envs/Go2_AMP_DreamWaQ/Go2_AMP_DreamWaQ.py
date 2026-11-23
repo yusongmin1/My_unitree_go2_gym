@@ -39,7 +39,7 @@ import torch
 from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.envs.base.base_task import BaseTask
 from legged_gym.utils.terrain import Terrain
-from legged_gym.utils.math import quat_apply_yaw, wrap_to_pi, torch_rand_sqrt_float, get_scale_shift
+from legged_gym.utils.math import quat_apply_yaw, wrap_to_pi, torch_rand_sqrt_float
 from legged_gym.utils.helpers import class_to_dict
 from legged_gym.envs.Go2_AMP_DreamWaQ.Go2_AMP_DreamWaQ_Config import Go2_AMP_DreamWaQ_Cfg_Yu
 from rsl_rl.datasets.motion_loader import AMPLoader
@@ -277,21 +277,22 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
             self.actions
         ), dim=-1)
 
-        heights = torch.clip(
-            self.root_states[:, 2].unsqueeze(1) - 0.5 - self.measured_heights, -1, 1.0
-        ) * self.obs_scales.height_measurements
-        contact_forces_scale, contact_forces_shift = get_scale_shift(
-            self.cfg.normalization.contact_force_range
-        )
-        # Layout must match PPO_DreamWaQ vel slice: [obs | lin_vel(3) | ...]
-        # 单帧特权再堆叠 c_frame_stack 帧；最新帧在前，CENet 仍用 [num_obs:num_obs+3]
+        # 单帧 critic（对齐 Go2_Cts）再堆叠 c_frame_stack 帧；最新帧在前
+        # obs(45)+lin_vel(3)+dof_acc(12)+torques(12)+足端接触力xyz(12)+heights(187)=271
+        # CENet 仍用 [num_obs:num_obs+3] 取 lin_vel
+        dof_acc = (self.dof_vel - self.last_dof_vel) / self.dt
         privileged_single = torch.cat(
             (
                 self.obs_buf,
                 self.base_lin_vel * self.obs_scales.lin_vel,
-                (self.contact_forces.view(self.num_envs, -1) - contact_forces_shift)
-                * contact_forces_scale,
-                heights,
+                dof_acc * self.obs_scales.dof_acc,
+                self.torques * self.obs_scales.torque,
+                self.contact_forces[:, self.feet_indices, :].view(self.num_envs, -1)
+                * self.obs_scales.contact_force,
+                torch.clip(
+                    self.root_states[:, 2].unsqueeze(1) - 0.5 - self.measured_heights, -1, 1.0
+                )
+                * self.obs_scales.height_measurements,
             ),
             dim=-1,
         )

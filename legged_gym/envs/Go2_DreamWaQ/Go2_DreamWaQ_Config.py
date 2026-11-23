@@ -7,9 +7,8 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         num_envs = 4096
         num_single_obs = 45 #这个是传感器可以获得到的信息
         num_observations = int(frame_stack * num_single_obs)
-        # critic 使用 3 帧堆叠特权观测（平移缓冲实现；对照实验：单帧版见 git 历史）
-        # 单帧特权观测：obs(45)+lin_vel(3)+contact(17bodies*3=51)+heights(187) = 286
-        single_num_privileged_obs = 292
+        # critic（对齐 Go2_Cts）: obs(45)+lin_vel(3)+dof_acc(12)+torques(12)+足端接触力xyz(12)+heights(187)=271
+        single_num_privileged_obs = 271
         num_privileged_obs = single_num_privileged_obs
         num_obs_hist = 5
         num_latent_dims = 16
@@ -96,7 +95,8 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         file = '{LEGGED_GYM_ROOT_DIR}/resources/robots/go2/urdf/go2.urdf'
         name = "go2"
         foot_name = "foot"
-        penalize_contacts_on = ["thigh", "calf",]
+        foot_radius = 0.022
+        penalize_contacts_on = ["Head_lower"]
         terminate_after_contacts_on = ["base"]
         disable_gravity = False
         collapse_fixed_joints = True # merge bodies connected by fixed joints. Specific fixed joints can be kept by adding " <... dont_collapse="true">
@@ -164,10 +164,11 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             # stand_still=-0.5
             dof_pos_limits=-2.0
             action_smoothness = -0.01
-            stumble = -0.1
-            foot_clearance=-0.5
+            # stumble = -0.1
+            # foot_clearance=-0.01
             hip_pos=-0.1
-            feet_slip = -0.5
+            # feet_slip = -0.2
+            feet_regulation = -0.05
             joint_power=-2e-5
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
@@ -180,10 +181,12 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             ang_vel = 0.25
             dof_pos = 1.0
             dof_vel = 0.05
+            dof_acc = 0.0025
+            torque = 0.05
+            contact_force = 0.01
             height_measurements = 5.0
         clip_observations = 100.
         clip_actions = 100.
-        contact_force_range = [0.0, 50.0]
     class noise:
         add_noise = True
         noise_level = 1.0 # scales other values
