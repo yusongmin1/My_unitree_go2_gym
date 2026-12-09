@@ -274,9 +274,20 @@ python deploy_mujoco/sim2sim_go2_amp_cts.py
 python deploy_mujoco/sim2sim_go2_amp_ts_student.py
 ```
 
+#### PIE 任务（深度相机 + GRU；默认自动加载最新 checkpoint）
+```bash
+# 自动找 logs/go2_pie 下最新 model_*.pt
+python deploy_mujoco/sim2sim_go2_pie.py
+
+# 也可手动指定
+python deploy_mujoco/sim2sim_go2_pie.py --load_model logs/go2_pie/<run>/model_xxx.pt
+```
+深度输入对齐训练：MuJoCo `pie_head_depth` 渲染 **48×27**，四边裁 2 → **2×23×44**。加 `--terrain` 用地形场景。
+
 **说明**：
 - 各脚本默认从 `logs/<experiment_name>/exported/policies/` 加载导出的策略（需先运行对应 Play 脚本导出）。
 - 可通过 `--load_model` 参数指定其他策略文件路径。
+- PIE 网络改版后旧 checkpoint 不兼容，需用新架构重训的模型。
  
 ---
  
@@ -346,7 +357,7 @@ python deploy_mujoco/sim2sim_go2_amp_ts_student.py
 - [ ] 31. ts任务随机崩掉
 - [ ] 32. 机器人行走有时候基座有横滚不平，pitch角度不平
 - [ ] 33. 高速运动时基座高度降低,
-- [ ] 34. 上楼梯的时候基座偏低
+- [ ] 34. 上楼梯的时候基座偏低,容易磕碰到腿部
 - [ ] 34. 鲁棒性不如moe cts开源框架
 - [ ] 35. parkour (PIE)
 - [ ] 36. 不添加惯量就发疯，moe-cts不添加惯量也没事
@@ -394,3 +405,7 @@ https://github.com/InternRobotics/HIMLoco
 
 - 于松民 (Yu Songmin)
 - Email: [1902219511@qq.com](mailto:1902219511@qq.com)
+
+### 地形感知速度命令
+
+`Go2_DreamWaQ` / `Go2_AMP_DreamWaQ` / `Go2_Cts` / `Go2_AMP_Cts` / `Go2_AMP_Ts` 共用 [`legged_gym/utils/rl_gym_cmd.py`](legged_gym/utils/rl_gym_cmd.py)。地形比例、heading、楼梯速度课程等说明见 **[README_CMD.md](README_CMD.md)**。

@@ -41,6 +41,7 @@ from legged_gym.envs.base.base_task import BaseTask
 from legged_gym.utils.terrain import Terrain
 from legged_gym.utils.math import quat_apply_yaw, wrap_to_pi, torch_rand_sqrt_float
 from legged_gym.utils.helpers import class_to_dict
+from legged_gym.utils.rl_gym_cmd import attach_command_manager, log_terrain_level_stats
 from legged_gym.envs.Go2_AMP_DreamWaQ.Go2_AMP_DreamWaQ_Config import Go2_AMP_DreamWaQ_Cfg_Yu
 from rsl_rl.datasets.motion_loader import AMPLoader
 
@@ -216,18 +217,11 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
         # log additional curriculum info
         if self.cfg.terrain.mesh_type == "trimesh":
             self.extras["episode"]["terrain_level"] = torch.mean(self.terrain_levels.float())
-            # 分地形类型的课程统计（按 terrain 列比例区间映射类型）
-            _tt = self.terrain_types.float() / self.cfg.terrain.num_cols
-            _p = self.terrain.proportions
-            _tl = self.terrain_levels.float()
-            self.extras["episode"]["terrain_level_slope"] = torch.nan_to_num(_tl[_tt < _p[0]].mean())
-            self.extras["episode"]["terrain_level_rough_slope"] = torch.nan_to_num(_tl[(_tt >= _p[0]) & (_tt < _p[1])].mean())
-            self.extras["episode"]["terrain_level_stairs_down"] = torch.nan_to_num(_tl[(_tt >= _p[1]) & (_tt < _p[2])].mean())
-            self.extras["episode"]["terrain_level_stairs_up"] = torch.nan_to_num(_tl[(_tt >= _p[2]) & (_tt < _p[3])].mean())
-            self.extras["episode"]["terrain_level_obstacles"] = torch.nan_to_num(_tl[_tt >= _p[3]].mean())
+            log_terrain_level_stats(self, self.extras["episode"])
         if self.cfg.commands.curriculum:
-            self.extras["episode"]["max_command_x"] = self.command_ranges["lin_vel_x"][1]
-            self.extras["episode"]["max_command_yaw"] = self.command_ranges["ang_vel_yaw"][1]  # 角速度课程上界
+            cmd = getattr(self, "rl_gym_cmd", None)
+            self.extras["episode"]["max_command_x"] = cmd.max_command_x() if cmd else self.command_ranges["lin_vel_x"][1]
+            self.extras["episode"]["max_command_yaw"] = cmd.max_command_yaw() if cmd else self.command_ranges["ang_vel_yaw"][1]
         # send timeout info to the algorithm
         if self.cfg.env.send_timeouts:
             self.extras["time_outs"] = self.time_out_buf
@@ -428,57 +422,22 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
         """ Callback called before computing terminations, rewards, and observations
             Default behaviour: Compute ang vel command based on target and heading, compute measured terrain heights and randomly push robots
         """
-        #
         env_ids = (self.episode_length_buf % int(self.cfg.commands.resampling_time / self.dt)==0).nonzero(as_tuple=False).flatten()
         self._resample_commands(env_ids)
-        if self.cfg.commands.heading_command:
-            forward = quat_apply(self.base_quat, self.forward_vec)
-            heading = torch.atan2(forward[:, 1], forward[:, 0])
-            self.commands[:, 2] = torch.clip(0.5*wrap_to_pi(self.commands[:, 3] - heading),
-                                             self.command_ranges["ang_vel_yaw"][0], self.command_ranges["ang_vel_yaw"][1])  # 随角速度课程动态收缩/扩大
+        attach_command_manager(self).update_step()
         if self.cfg.terrain.measure_heights:
             self.measured_heights = self._get_heights()
         if self.cfg.domain_rand.push_robots and  (self.common_step_counter % self.cfg.domain_rand.push_interval == 0):
             self._push_robots()
         if self.cfg.domain_rand.disturbance and (self.common_step_counter % self.cfg.domain_rand.disturbance_interval == 0):
             self._disturbance_robots()
-        # 5% 全部命令归零（原地站立）
-        all_zero_mask = torch.rand(len(env_ids), device=self.device) < 0.05
-        self.commands[env_ids[all_zero_mask]] = 0.0
+        # feet_regulation 用：足端相对地形高度与水平速度
+        self.foot_heights = torch.clip(
+            (self.feet_pos[:, :, 2] - self._get_foot_height() - self.cfg.asset.foot_radius), 0, 1)
 
-        # 另外 5% 仅 x,y 线速度归零（原地转圈）
-        xy_zero_mask = torch.rand(len(env_ids), device=self.device) < 0.05
-        self.commands[env_ids[xy_zero_mask], :2] = 0.0
     def _resample_commands(self, env_ids):
-        """ Randommly select commands of some environments
-        Args:
-            env_ids (List[int]): Environments ids for which new commands are needed
-        """
-        max_vel=1.0
-        current_iter = self.common_step_counter // 24
-        if current_iter>15000 and current_iter<20000:
-            max_vel=1.2
-        if current_iter>20000 and current_iter<30000:
-            max_vel=1.4
-        if current_iter>30000:
-            max_vel=1.5
-        self.commands[env_ids, 0] = torch_rand_float(-max_vel, max_vel, (len(env_ids), 1), device=self.device).squeeze(1)
-        self.commands[env_ids, 1] = torch_rand_float(self.command_ranges["lin_vel_y"][0], self.command_ranges["lin_vel_y"][1], (len(env_ids), 1), device=self.device).squeeze(1)
-        if self.cfg.commands.heading_command:
-            self.commands[env_ids, 3] = torch_rand_float(self.command_ranges["heading"][0], self.command_ranges["heading"][1], (len(env_ids), 1), device=self.device).squeeze(1)
-        else:
-            self.commands[env_ids, 2] = torch_rand_float(self.command_ranges["ang_vel_yaw"][0], self.command_ranges["ang_vel_yaw"][1], (len(env_ids), 1), device=self.device).squeeze(1)
-
-        high_vel_env_ids = (env_ids < (self.num_envs * 0.2))
-        high_vel_env_ids = env_ids[high_vel_env_ids.nonzero(as_tuple=True)]
-
-        self.commands[high_vel_env_ids, 0] = torch_rand_float(self.command_ranges["lin_vel_x"][0], self.command_ranges["lin_vel_x"][1], (len(high_vel_env_ids), 1), device=self.device).squeeze(1)
-
-        # set y commands of high vel envs to zero
-        self.commands[high_vel_env_ids, 1:2] *= (torch.norm(self.commands[high_vel_env_ids, 0:1], dim=1) < 1.0).unsqueeze(1)
-
-        # set small commands to zero
-        self.commands[env_ids, :2] *= (torch.norm(self.commands[env_ids, :2], dim=1) > 0.2).unsqueeze(1)
+        """Terrain-aware command sampling via ``rl_gym_cmd``."""
+        attach_command_manager(self).resample(env_ids)
 
     def _compute_torques(self, actions):
         """ Compute torques from actions.
@@ -639,6 +598,7 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
         self.contact_forces = gymtorch.wrap_tensor(net_contact_forces).view(self.num_envs, -1, 3) # shape: num_envs, num_bodies, xyz axis
         self.feet_pos = self.rigid_body_states.view(self.num_envs, self.num_bodies, 13)[:, self.feet_indices, 0:3]
         self.feet_vel = self.rigid_body_states.view(self.num_envs, self.num_bodies, 13)[:, self.feet_indices, 7:10]
+        self.foot_heights = torch.zeros(self.num_envs, len(self.feet_indices), device=self.device, requires_grad=False)
         # initialize some data used later on
         self.common_step_counter = 0
         self.extras = {}
@@ -651,6 +611,8 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
         self.last_dof_vel = torch.zeros_like(self.dof_vel)
         self.commands = torch.zeros(self.num_envs, 4, dtype=torch.float, device=self.device, requires_grad=False) # x vel, y vel, yaw vel, heading
         self.commands_scale = torch.tensor([self.obs_scales.lin_vel, self.obs_scales.lin_vel, self.obs_scales.ang_vel], device=self.device, requires_grad=False)
+        self.is_stand_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device, requires_grad=False)
+        self.is_spin_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device, requires_grad=False)
         self.last_last_actions = torch.zeros(self.num_envs, self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)  
         self.feet_air_time = torch.zeros(self.num_envs, self.feet_indices.shape[0], dtype=torch.float, device=self.device, requires_grad=False)
         self.last_contacts = torch.zeros(self.num_envs, len(self.feet_indices), dtype=torch.bool, device=self.device, requires_grad=False)
@@ -872,6 +834,12 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
             if not self.cfg.terrain.curriculum: max_init_level = self.cfg.terrain.num_rows - 1
             self.terrain_levels = torch.randint(0, max_init_level+1, (self.num_envs,), device=self.device)
             self.terrain_types = torch.div(torch.arange(self.num_envs, device=self.device), (self.num_envs/self.cfg.terrain.num_cols), rounding_mode='floor').to(torch.long)
+            # 粗糙坡 = proportions 第 2 类（smooth 之后）
+            props = self.cfg.terrain.terrain_proportions
+            n_cols = self.cfg.terrain.num_cols
+            smooth_n = max(1, int(round(props[0] * n_cols)))
+            rough_n = max(1, int(round(props[1] * n_cols)))
+            self.rough_slope_mask = (self.terrain_types >= smooth_n) & (self.terrain_types < smooth_n + rough_n)
             self.max_terrain_level = self.cfg.terrain.num_rows
             self.terrain_origins = torch.from_numpy(self.terrain.env_origins).to(self.device).to(torch.float)
             self.env_origins[:] = self.terrain_origins[self.terrain_levels, self.terrain_types]
@@ -886,6 +854,7 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
             self.env_origins[:, 0] = spacing * xx.flatten()[:self.num_envs]
             self.env_origins[:, 1] = spacing * yy.flatten()[:self.num_envs]
             self.env_origins[:, 2] = 0.
+            self.rough_slope_mask = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
 
     def _parse_cfg(self, cfg):
         self.dt = self.cfg.control.decimation * self.sim_params.dt
@@ -983,6 +952,28 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
         heights1 = self.height_samples[px, py]
         heights2 = self.height_samples[px+1, py]
         heights3 = self.height_samples[px, py+1]
+        heights = torch.min(heights1, heights2)
+        heights = torch.min(heights, heights3)
+
+        return heights.view(self.num_envs, -1) * self.terrain.cfg.vertical_scale
+
+    def _get_foot_height(self):
+        """Terrain height under each foot (for feet_regulation)."""
+        if self.cfg.terrain.mesh_type == 'plane':
+            return torch.zeros(self.num_envs, len(self.feet_indices), device=self.device, requires_grad=False)
+        elif self.cfg.terrain.mesh_type == 'none':
+            raise NameError("Can't measure height with terrain mesh type 'none'")
+
+        points = self.feet_pos[:, :, :2] + self.terrain.cfg.border_size
+        points = (points / self.terrain.cfg.horizontal_scale).long()
+        px = points[:, :, 0].view(-1)
+        py = points[:, :, 1].view(-1)
+        px = torch.clip(px, 0, self.height_samples.shape[0] - 2)
+        py = torch.clip(py, 0, self.height_samples.shape[1] - 2)
+
+        heights1 = self.height_samples[px, py]
+        heights2 = self.height_samples[px + 1, py]
+        heights3 = self.height_samples[px, py + 1]
         heights = torch.min(heights1, heights2)
         heights = torch.min(heights, heights3)
 
@@ -1164,6 +1155,21 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
             self.dof_pos[:, hip_joint_indices] - 
             self.default_dof_pos[:, hip_joint_indices]), dim=-1)
         return dof_pos_error
+
+    def _reward_feet_regulation(self):
+        """Penalize horizontal foot velocity when feet are close to the ground."""
+        feet_height = self.cfg.rewards.base_height_target * 0.025
+        return torch.sum(
+            torch.exp(-self.foot_heights / feet_height) *
+            torch.square(torch.norm(self.feet_vel[:, :, :2], dim=-1)),
+            dim=1)
+
+    def _reward_feet_slip(self):
+        # 仅对原地转圈环境：惩罚触地足端 xy 打滑
+        contact = self.contact_forces[:, self.feet_indices, 2] > 1.
+        foot_vel_xy = torch.norm(self.feet_vel[:, :, :2], dim=-1)
+        rew = torch.sum(foot_vel_xy * contact.float(), dim=1)
+        return rew * self.is_spin_env.float()
     
     def _reward_x_command_hip_regular(self):
         hip_dof_names = ['FL_hip_joint', 'FR_hip_joint', 'RL_hip_joint', 'RR_hip_joint']
@@ -1174,10 +1180,18 @@ class Go2_AMP_DreamWaQ_Robot(BaseTask):
         return rew *(torch.norm(self.commands[:, :2], dim=1) < 0.2)
     
     def _reward_turn_in_place_contact(self):
-        # 原地转圈命令（xy 线速度≈0 且 yaw 角速度命令明显）时，
-        # 奖励恰好两只脚接触地面（交叉腿支撑转身姿态）
+        # 原地转圈：对角步态（FL-RR / FR-RL 成对触地，另一对角摆动）
+        # feet 顺序: FL, FR, RL, RR
+        contact = self.contact_forces[:, self.feet_indices, 2] > 1.
+        diagonal = (
+            (contact[:, 0] == contact[:, 3]) &
+            (contact[:, 1] == contact[:, 2]) &
+            (contact[:, 0] != contact[:, 1])
+        )
+        return self.is_spin_env.float() * diagonal.float()
+
+    def _reward_stand_still_contact(self):
+        # 静止不动：奖励四条腿都接触地面
         contact = self.contact_forces[:, self.feet_indices, 2] > 1.
         num_contacts = contact.sum(dim=1).float()
-        turn_mask = ((torch.norm(self.commands[:, :2], dim=1) < 0.1) &
-                     (torch.abs(self.commands[:, 2]) > 0.2)).float()
-        return turn_mask * (num_contacts == 2).float()
+        return self.is_stand_env.float() * (num_contacts == 4).float()

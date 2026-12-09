@@ -138,7 +138,8 @@ class Terrain:
                                 length=self.width_per_env_pixels,
                                 vertical_scale=self.cfg.vertical_scale,
                                 horizontal_scale=self.cfg.horizontal_scale)
-        slope = difficulty * 0.4
+        # Max slope ≈ 30° (tan 30° ≈ 0.577) at highest curriculum difficulty
+        slope = difficulty * np.tan(np.deg2rad(30.0))
         step_height = 0.05 + 0.18 * difficulty
         discrete_obstacles_height = 0.05 + difficulty * 0.2
         stepping_stones_size = 1.5 * (1.05 - difficulty)
@@ -147,6 +148,7 @@ class Terrain:
         pit_depth = 1. * difficulty
         depth = 0.6
         terrain.idx = 0
+        # categories: [smooth_slope, rough_slope, stairs_down, stairs_up, obstacles, flat, ...]
         if choice < self.proportions[0]:
             if choice < self.proportions[0]/ 2:
                 slope *= -1
@@ -168,14 +170,17 @@ class Terrain:
             rectangle_max_size = 2.
             terrain_utils.discrete_obstacles_terrain(terrain, discrete_obstacles_height, rectangle_min_size, rectangle_max_size, num_rectangles, platform_size=3.)
             terrain.idx = 4
+        elif len(self.proportions) == 6 and choice < self.proportions[5]:
+            # locomotion flat (6-type configs only; PIE keeps index 5 as parkour)
+            terrain.idx = 5
         # ---- extreme_gap parkour (replaces random / gap / pit) ----
-        elif choice < self.proportions[5]:
+        elif len(self.proportions) > 5 and choice < self.proportions[5]:
             # single-gap
             add_extreme_gap_terrain.parkour_step_gap_terrain(
                 terrain, difficulty, depth=depth, platform_size=2.)
             self.add_roughness(terrain)
             terrain.idx = 5
-        elif choice < self.proportions[6]:
+        elif len(self.proportions) > 6 and choice < self.proportions[6]:
             # step-stone
             stones_size = 0.7 if difficulty < 0.2 else -0.5 * difficulty * difficulty + 0.7
             stone_distance = 0.05 if difficulty < 0.2 else 0.4 * int(10 * difficulty) / 10

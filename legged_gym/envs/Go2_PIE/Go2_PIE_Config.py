@@ -18,6 +18,8 @@ class Go2_PIE_Cfg_Yu( LeggedRobotCfg ):
         episode_length_s = 20
         env_spacing = 3.
         send_timeouts = True
+        # headless 训练仍保留 GPU graphics，供 runner 里 camera 录屏（record_interval>0）
+        keep_graphics_in_headless = True
         # PIE aux target scales
         foot_clearance_max = 0.6
         height_scan_max_distance = 5.0  # scale height target like mjlab (1/max_distance)
@@ -118,7 +120,7 @@ class Go2_PIE_Cfg_Yu( LeggedRobotCfg ):
         max_linear_velocity = 1000.
         armature = 0.0
         armature_hip = 0.0044813859138
-        armature_calf = 0.016520181032632315
+        armature_calf = 0.01
         thickness = 0.01
 
     class domain_rand:
@@ -194,26 +196,29 @@ class Go2_PIE_Cfg_Yu( LeggedRobotCfg ):
             height_measurements = 0.1
 
     class camera:
+        # proof-loco vision: render 48x27, crop 2px 四边 → 23x44, 2 帧深度栈
         camera_type = 'warp'
         use_camera = True
         use_lidar = False
         image_nums = 2
-        crop_left = 10
-        crop_right = 10
-        output_hw = [60, 86]
+        crop_left = 2
+        crop_right = 2
+        crop_top = 2
+        crop_bottom = 2
+        output_hw = [23, 44]  # H, W after crop
         noise_gaussian = 0.03
         noise_dropout = 0.1
         normalize = True
         near_clip = 0.1
-        far_clip = 3.0
+        far_clip = 2.0  # proof-loco depth_range
         update_interval = 5
-        width = 106
-        height = 60
+        width = 48
+        height = 27
         horizontal_fov_deg = 87.0
         calculate_depth = True
-        # mjlab PIE front camera
-        offset_translation = [0.345, 0.0, 0.07]
-        offset_rotation_deg = [0.0, 20.0, 0.0]
+        # proof-loco D435-ish mount (~30 deg pitch)
+        offset_translation = [0.335, 0.015, 0.088]
+        offset_rotation_deg = [0.0, 30.0, 0.0]
         offset_trans_rand = [[-0.01, -0.01, -0.01], [0.01, 0.01, 0.01]]
         offset_rot_rand = [[0.0, -1.0, 0.0], [0.0, 1.0, 0.0]]
 
@@ -236,8 +241,8 @@ class Go2_PIE_Cfg_Yu( LeggedRobotCfg ):
             rest_offset = 0.0
             bounce_threshold_velocity = 0.5
             max_depenetration_velocity = 1.0
-            max_gpu_contact_pairs = 2**23
-            default_buffer_size_multiplier = 5
+            max_gpu_contact_pairs = 2**24
+            default_buffer_size_multiplier = 10
             contact_collection = 2
 
 
@@ -250,25 +255,23 @@ class Go2_PIE_PPO_Yu(LeggedRobotCfgPPO):
         actor_hidden_dims = [512, 256, 128]
         critic_hidden_dims = [512, 256, 128]
         activation = 'elu'
-        # Estimator: stride CNN depth tokens + PIE transformer/GRU heads
-        token_dim = 64
+        # Estimator (proof-loco style): prop MLP + depth CNN → concat → GRU
+        prop_latent_dim = 32
+        prop_encoder_dims = [128, 64]
+        cnn_latent_dim = 32
+        cnn_projection_dims = [128]
         map_latent_dim = 16
         vae_latent_dim = 16
         memory_hidden_dim = 128
         memory_num_layers = 1
-        history_hidden_dims = [256, 128]
         successor_decoder_dims = [64, 128]
         height_decoder_dims = [64, 128]
-        # depth CNN: (image_nums, H, W) -> spatial tokens (last ch forced to token_dim)
-        output_channels = [32, 64, 64]
-        kernel_size = [8, 4, 3]
-        stride = [4, 2, 1]
+        # proof-loco CNN: channels [4,1], k=3,s=1, pad=0, LayerNorm, ReLU, flatten
+        output_channels = [4, 1]
+        kernel_size = [3, 3]
+        stride = [1, 1]
         padding = 0
-        attention_heads = 2
-        transformer_layers = 1
-        transformer_ff_dim = 256
-        transformer_dropout = 0.0
-        cnn_activation = 'elu'
+        cnn_activation = 'relu'
 
     class algorithm:
         value_loss_coef = 1.0
@@ -303,3 +306,8 @@ class Go2_PIE_PPO_Yu(LeggedRobotCfgPPO):
         load_run = -1
         checkpoint = -1
         resume_path = None
+        # 训练中按地形录视频：每隔 N iter，对每种激活地形录 1 个 episode（全量并行机器人场景）
+        # 0 = 关闭。headless 下用 gym camera sensor，无需 play。
+        record_interval = 0
+        record_width = 1280
+        record_height = 720

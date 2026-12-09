@@ -622,7 +622,9 @@ class Go2_PIE_Robot(BaseTask):
         self.image_nums = self.cfg.camera.image_nums
         self.crop_left = int(self.cfg.camera.crop_left)
         self.crop_right = int(self.cfg.camera.crop_right)
-        # 输出尺寸：高不变，宽 = width - crop_left - crop_right
+        self.crop_top = int(getattr(self.cfg.camera, "crop_top", 0))
+        self.crop_bottom = int(getattr(self.cfg.camera, "crop_bottom", 0))
+        # 输出尺寸：crop 后 [H, W]
         self.output_hw = list(self.cfg.camera.output_hw)  # [H, W]
         self.noise_gaussian = self.cfg.camera.noise_gaussian
         self.noise_dropout = self.cfg.camera.noise_dropout
@@ -643,7 +645,7 @@ class Go2_PIE_Robot(BaseTask):
             RotRand as WarpRotRand,
         )
 
-        assert self.output_hw[0] == self.cfg.camera.height
+        assert self.output_hw[0] == self.cfg.camera.height - self.crop_top - self.crop_bottom
         assert self.output_hw[1] == self.cfg.camera.width - self.crop_left - self.crop_right
 
         if self.image_nums is None:
@@ -668,7 +670,7 @@ class Go2_PIE_Robot(BaseTask):
             min=list(cam_cfg.offset_trans_rand[0]), max=list(cam_cfg.offset_trans_rand[1]))
         warp_cam.offset.rot_rand = WarpRotRand(
             min=list(cam_cfg.offset_rot_rand[0]), max=list(cam_cfg.offset_rot_rand[1]))
-        # 不做 resize：出图保持 60×106，crop 在 get_camera_sensor 里做
+        # 不做 resize：出图保持 width×height，crop 在 get_camera_sensor 里做
         warp_cam.process = WarpImageProcess(
             resize=None,
             noise=None,
@@ -700,9 +702,13 @@ class Go2_PIE_Robot(BaseTask):
         self.warp_manager.warp_update_frame()
         cur_images = self.warp_manager['camera'].data.squeeze(1).to(self.device)  # (N,H,W)
 
-        # parkour_mjlab：左右各裁 crop_left / crop_right（无双线性）
-        w = cur_images.shape[-1]
-        cur_images = cur_images[..., self.crop_left : w - self.crop_right]
+        # proof-loco：四边 crop（无双线性）
+        h, w = cur_images.shape[-2], cur_images.shape[-1]
+        cur_images = cur_images[
+            ...,
+            self.crop_top : h - self.crop_bottom,
+            self.crop_left : w - self.crop_right,
+        ]
 
         if self.noise_gaussian is not None:
             cur_images = cur_images + torch.randn_like(cur_images) * self.noise_gaussian

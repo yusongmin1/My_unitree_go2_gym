@@ -24,9 +24,14 @@ class BaseTask():
             self.device = 'cpu'
 
         # graphics device for rendering, -1 for no rendering
+        # headless 默认关 graphics；若 cfg 要求保留（训练中 camera 录屏），则仍绑定 GPU
         self.graphics_device_id = self.sim_device_id
         if self.headless == True:
-            self.graphics_device_id = -1
+            keep_gfx = bool(
+                getattr(getattr(cfg, "env", None), "keep_graphics_in_headless", False)
+            )
+            if not keep_gfx:
+                self.graphics_device_id = -1
 
         self.num_envs = cfg.env.num_envs
         self.num_obs = cfg.env.num_observations

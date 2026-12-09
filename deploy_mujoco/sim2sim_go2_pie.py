@@ -2,8 +2,8 @@
 
 - obs 按 PIE 布局：[角速度3, 重力3, 命令3, 关节角12, 关节速12, 动作12] = 45
 - obs_hist：10 帧 × 45 滚动（不含当前帧，对齐 Go2_PIE.compute_observations）
-- depth：mujoco 离屏渲染 pie_head_depth 相机（106×60 → 裁 10/10 → 60×86，
-  near 0.1 / far 3.0 归一化），双帧历史，matplotlib 实时窗口显示
+- depth：mujoco 离屏渲染 pie_head_depth 相机（48×27 → 四边裁 2 → 23×44，
+  near 0.1 / far 2.0 归一化），双帧历史，matplotlib 实时窗口显示
 - 策略可选：--load_model 指向导出的 jit；加载失败则用零动作（纯看相机）
 
 用法（仓库根目录）:
@@ -32,10 +32,11 @@ import matplotlib.pyplot as plt
 
 from viewer_utils import VelocityArrowViewer
 
-# PIE 相机参数（对齐 Go2_PIE_Config.camera）
-CAM_W, CAM_H = 106, 60
-CROP_L, CROP_R = 10, 10
-CAM_NEAR, CAM_FAR = 0.1, 3.0
+# PIE 相机参数（对齐 Go2_PIE_Config.camera / proof-loco）
+CAM_W, CAM_H = 48, 27
+CROP_L, CROP_R = 2, 2
+CROP_T, CROP_B = 2, 2
+CAM_NEAR, CAM_FAR = 0.1, 2.0
 DEPTH_FRAMES = 2          # image_nums
 DEPTH_UPDATE_INTERVAL = 5  # 每 5 个 policy 步刷新（50Hz -> 10Hz）
 OBS_HIST = 10             # num_obs_hist
@@ -97,8 +98,8 @@ def run_mujoco(policy, cfg, policy_is_jit=False):
         # 不做任何翻转/旋转；无效/超远像素置 far（背景）
         misses = ~np.isfinite(z) | (z <= 0.0) | (z >= 5.9)
         z[misses] = 6.0   # 背景置显示最远端（策略侧 clip 到 [0.1,3] 后仍为 1.0，不受影响）
-        meters = z[:, CROP_L:CAM_W - CROP_R]                # (60, 86) 米
-        # 对齐训练 Go2_PIE.get_camera_sensor:784 —— clamp(near, far) / far，不是 (z-near)/(far-near)
+        meters = z[CROP_T:CAM_H - CROP_B, CROP_L:CAM_W - CROP_R]  # (23, 44) 米
+        # 对齐训练 Go2_PIE.get_camera_sensor —— clamp(near, far) / far
         norm = (np.clip(meters, CAM_NEAR, CAM_FAR) / CAM_FAR).clip(0.0, 1.0)
         return meters, norm
 
@@ -159,7 +160,8 @@ def run_mujoco(policy, cfg, policy_is_jit=False):
     ax.set_xticks([]); ax.set_yticks([])
     ax.set_title("depth (m)")
     import matplotlib.colors as mcolors
-    im = ax.imshow(np.zeros((CAM_H, CAM_W - CROP_L - CROP_R)), cmap="gray",
+    _vis_h, _vis_w = CAM_H - CROP_T - CROP_B, CAM_W - CROP_L - CROP_R
+    im = ax.imshow(np.zeros((_vis_h, _vis_w)), cmap="gray",
                    norm=mcolors.LogNorm(vmin=0.1, vmax=6.0), origin="upper")
     cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
     cbar.set_label("meters")
@@ -178,16 +180,18 @@ def run_mujoco(policy, cfg, policy_is_jit=False):
         hist_obs = deque()
         for _ in range(OBS_HIST):
             hist_obs.append(np.zeros([1, 45], dtype=np.double))
+        out_h = CAM_H - CROP_T - CROP_B  # 23
+        out_w = CAM_W - CROP_L - CROP_R  # 44
         depth_hist = deque(maxlen=DEPTH_FRAMES)      # 归一化，喂策略
-        meters_last = np.zeros((CAM_H, CAM_W - CROP_L - CROP_R))  # 米制，仅显示
+        meters_last = np.zeros((out_h, out_w))  # 米制，仅显示
         for _ in range(DEPTH_FRAMES):
-            depth_hist.append(np.zeros((CAM_H, CAM_W - CROP_L - CROP_R)))
+            depth_hist.append(np.zeros((out_h, out_w)))
 
         count_lowlevel = 1
         policy_step = 0  # 对齐 Isaac global_counter：0 起算，%5==0 刷深度
         pie_hidden = torch.zeros(1, 1, 128)  # jit 模型的显式 GRU hidden
         policy_input = np.zeros([1, 45 * OBS_HIST], dtype=np.float32)
-        depth_flat = np.zeros([1, DEPTH_FRAMES * CAM_H * (CAM_W - CROP_L - CROP_R)], dtype=np.float32)
+        depth_flat = np.zeros([1, DEPTH_FRAMES * out_h * out_w], dtype=np.float32)
 
         np.set_printoptions(formatter={'float': '{:0.4f}'.format})
         sim_step = 0
@@ -223,7 +227,7 @@ def run_mujoco(policy, cfg, policy_is_jit=False):
                     meters_last, _norm = get_depth_img()
                     depth_hist.append(_norm)
                 for i in range(DEPTH_FRAMES):
-                    depth_flat[0, i * CAM_H * 86:(i + 1) * CAM_H * 86] = depth_hist[i].reshape(-1)
+                    depth_flat[0, i * out_h * out_w:(i + 1) * out_h * out_w] = depth_hist[i].reshape(-1)
 
                 # --- 策略（三输入：obs, obs_hist, depth）---
                 if policy is not None:
@@ -276,13 +280,39 @@ def run_mujoco(policy, cfg, policy_is_jit=False):
     renderer.close()
 
 
+def _find_latest_pie_checkpoint(log_root=None):
+    """自动找 logs/go2_pie 下最新 run 里 iteration 最大的 model_*.pt；
+    若存在 exported/policies/policy_pie.pt 且更新，也可被覆盖逻辑选中。"""
+    import glob
+    import re
+    if log_root is None:
+        log_root = os.path.join(LEGGED_GYM_ROOT_DIR, "logs", "go2_pie")
+    exported = os.path.join(log_root, "exported", "policies", "policy_pie.pt")
+    candidates = []
+    if os.path.isfile(exported):
+        candidates.append((os.path.getmtime(exported), -1, exported))
+    if not os.path.isdir(log_root):
+        return None
+    for run_dir in glob.glob(os.path.join(log_root, "*")):
+        if not os.path.isdir(run_dir) or os.path.basename(run_dir) == "exported":
+            continue
+        for ckpt in glob.glob(os.path.join(run_dir, "model_*.pt")):
+            m = re.search(r"model_(\d+)\.pt$", os.path.basename(ckpt))
+            it = int(m.group(1)) if m else -1
+            candidates.append((os.path.getmtime(ckpt), it, ckpt))
+    if not candidates:
+        return None
+    # 优先：mtime 最新；同秒再比 iteration
+    candidates.sort(key=lambda x: (x[0], x[1]))
+    return candidates[-1][2]
+
+
 if __name__ == '__main__':
     import argparse
 
     parser = argparse.ArgumentParser(description='Go2_PIE sim2sim deployment.')
-    parser.add_argument('--load_model', type=str,
-                        default=f'{LEGGED_GYM_ROOT_DIR}/logs/go2_pie/exported/policies/policy_pie.pt',
-                        help='训练 checkpoint（raw .pt，经 ActorCriticPIE 加载）。')
+    parser.add_argument('--load_model', type=str, default=None,
+                        help='策略路径；默认自动加载 logs/go2_pie 最新 model_*.pt')
     parser.add_argument('--terrain', action='store_true', help='terrain or plane')
     args = parser.parse_args()
 
@@ -304,21 +334,31 @@ if __name__ == '__main__':
                                          0.1, 1.0, -1.5,   # RL
                                         -0.1, 1.0, -1.5], dtype=np.double)  # RR
 
-    # 策略：优先 jit 导出模型（四输入含显式 hidden）；否则按 raw checkpoint 加载
+    load_path = args.load_model
+    if load_path is None or not os.path.exists(load_path):
+        auto = _find_latest_pie_checkpoint()
+        if auto is not None:
+            if load_path is not None:
+                print(f"[sim2sim_pie] 未找到 {load_path}，改用最新: {auto}")
+            else:
+                print(f"[sim2sim_pie] 自动加载最新: {auto}")
+            load_path = auto
+
+    # 策略：优先 jit；否则 raw checkpoint（ActorCriticPIE）
     policy = None
     policy_is_jit = False
-    if os.path.exists(args.load_model):
+    if load_path and os.path.exists(load_path):
         try:
-            policy = torch.jit.load(args.load_model, map_location='cpu').eval()
+            policy = torch.jit.load(load_path, map_location='cpu').eval()
             policy_is_jit = True
-            print(f"[sim2sim_pie] 已加载 jit 策略(显式hidden): {args.load_model}")
+            print(f"[sim2sim_pie] 已加载 jit 策略(显式hidden): {load_path}")
         except Exception:
             try:
-                policy = load_pie_policy(args.load_model)
+                policy = load_pie_policy(load_path)
             except Exception as e:
                 print(f"[sim2sim_pie] 策略加载失败（用零动作）: {e}")
     else:
-        print(f"[sim2sim_pie] 未找到 {args.load_model}，用零动作，仅看相机")
+        print("[sim2sim_pie] logs/go2_pie 下无可用 checkpoint，用零动作，仅看相机")
 
     # Ctrl+C 立即退出，不等 viewer 回滚
     exited = {'done': False}

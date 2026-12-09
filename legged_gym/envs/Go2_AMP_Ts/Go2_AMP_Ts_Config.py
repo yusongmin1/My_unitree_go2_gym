@@ -73,12 +73,20 @@ class Go2_AMP_Ts_Cfg_Yu( LeggedRobotCfg ):
         action_scale = 0.25
         # decimation: Number of control action updates @ sim DT per policy DT
         decimation = 4
+    class terrain(LeggedRobotCfg.terrain):
+        # [smooth_slope, rough_slope, stairs_down, stairs_up, obstacles, flat]
+        terrain_proportions = [0.15, 0.15, 0.25, 0.30, 0.10, 0.05]
+        terrain_names = ("smooth_slope", "rough_slope", "stairs_down", "stairs_up", "obstacles", "flat")
     class commands:
         curriculum = True
         max_curriculum = 1.5
         num_commands = 4 # default: lin_vel_x, lin_vel_y, ang_vel_yaw, heading (in heading mode ang_vel_yaw is recomputed from heading error)
         resampling_time = 10. # time before command are changed[s]
-        heading_command = True # if true: compute ang vel command from heading error
+        heading_command = True # stairs only; other terrains sample yaw directly via rl_gym_cmd
+        heading_terrains = ("stairs_up", "stairs_down")
+        stand_prob = 0.05
+        spin_prob = 0.05
+        limit_vel_prob = 0.15
         class ranges:
             lin_vel_x = [-1.0, 1.0] # min max [m/s]
             lin_vel_y = [-0.6,0.6]   # min max [m/s]

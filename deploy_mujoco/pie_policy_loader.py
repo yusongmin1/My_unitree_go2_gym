@@ -7,7 +7,7 @@ act_inference 滚动），jit trace 无法保存这种副作用，因此 sim2sim
 用法：
     from pie_policy_loader import load_pie_policy
     policy = load_pie_policy("logs/go2_pie/xxx/model_200.pt")  # cpu, eval
-    actions, _ = policy(obs(1,45), obs_hist(1,450), depth(1,10320))
+    actions, _ = policy(obs(1,45), obs_hist(1,450), depth(1,C*H*W))
 注意：本模块必须在本文件顶部导入（其内部会先触发 isaacgym，再导 torch）。
 """
 from sim2sim_config_loader import load_cfg  # noqa: E402  必须在 torch 前
@@ -44,22 +44,20 @@ def load_pie_policy(checkpoint_path, device="cpu"):
         actor_hidden_dims=list(p.actor_hidden_dims),
         critic_hidden_dims=list(p.critic_hidden_dims),
         activation=p.activation,
-        token_dim=p.token_dim,
+        prop_latent_dim=p.prop_latent_dim,
+        prop_encoder_dims=list(p.prop_encoder_dims),
+        cnn_latent_dim=p.cnn_latent_dim,
+        cnn_projection_dims=list(p.cnn_projection_dims),
         map_latent_dim=p.map_latent_dim,
         vae_latent_dim=p.vae_latent_dim,
         memory_hidden_dim=p.memory_hidden_dim,
         memory_num_layers=p.memory_num_layers,
-        history_hidden_dims=list(p.history_hidden_dims),
         successor_decoder_dims=list(p.successor_decoder_dims),
         height_decoder_dims=list(p.height_decoder_dims),
         output_channels=list(p.output_channels),
         kernel_size=list(p.kernel_size),
         stride=list(p.stride),
         padding=p.padding,
-        attention_heads=p.attention_heads,
-        transformer_layers=p.transformer_layers,
-        transformer_ff_dim=p.transformer_ff_dim,
-        transformer_dropout=p.transformer_dropout,
         cnn_activation=p.cnn_activation,
     ).to(device)
 
@@ -69,7 +67,7 @@ def load_pie_policy(checkpoint_path, device="cpu"):
     if unexpected:
         raise RuntimeError(f"checkpoint 有多余权重: {unexpected[:5]}")
     bad = [k for k in missing
-           if any(s in k for s in ("actor", "encoder", "memory.weight", "memory.bias", "head"))]
+           if any(s in k for s in ("actor", "encoder", "memory.weight", "memory.bias", "head", "cnn"))]
     if bad:
         raise RuntimeError(f"关键权重缺失: {bad}")
 

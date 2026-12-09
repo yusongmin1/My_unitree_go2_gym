@@ -221,15 +221,15 @@ dropout 后像素为 0 → 再 `clamp(near, far)` 时会被抬到 `near`（PIE `
 ### Go2_PIE
 
 ```
-image_buf (N,2,60,86)
-    → reshape → depth_flat_buf (N, 2*60*86)
+image_buf (N,2,23,44)   # proof-loco: 48x27 四边裁2
+    → reshape → depth_flat_buf (N, 2*23*44)
     → env.step / get_observations 第三项
     → PIERunner: policy(obs, hist, depth)
     → ActorCriticPIE.act:
-         depth → (N,2,60,86) - 0.5
-         → Conv CNN → tokens
-         → 与 history_token 拼 → Transformer → GRU
-         → velocity|map|foot|z → 与 proprio cat → actor MLP → action
+         hist 450 → prop_encoder → prop_latent 32
+         depth (N,2,23,44)-0.5 → CNN+proj → cnn_latent 32
+         GRU(cat(prop_latent, cnn_latent)) → vel|map|foot|z
+         → 与 proprio cat → actor MLP → action
 ```
 
 ### MGDP

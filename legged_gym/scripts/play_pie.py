@@ -56,9 +56,10 @@ def _load_depth_policy(env, args, train_cfg):
         raise RuntimeError(
             f"[play_pie] alg runner is {type(ppo_runner).__name__}, expected PIERunner."
         )
-    if not hasattr(ppo_runner.alg.actor_critic, "depth_encoder"):
+    ac = ppo_runner.alg.actor_critic
+    if not (hasattr(ac, "depth_cnn") or hasattr(ac, "depth_encoder")):
         raise RuntimeError(
-            "[play_pie] checkpoint has no depth_encoder — not a PIE depth policy."
+            "[play_pie] checkpoint has no depth_cnn — not a PIE depth policy."
         )
 
     policy = ppo_runner.get_inference_policy(device=env.device)

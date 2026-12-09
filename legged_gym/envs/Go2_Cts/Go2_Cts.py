@@ -40,6 +40,7 @@ from legged_gym.envs.base.base_task import BaseTask
 from legged_gym.utils.terrain import Terrain
 from legged_gym.utils.math import quat_apply_yaw, wrap_to_pi, torch_rand_sqrt_float
 from legged_gym.utils.helpers import class_to_dict
+from legged_gym.utils.rl_gym_cmd import attach_command_manager, log_terrain_level_stats
 from legged_gym.envs.Go2_Cts.Go2_Cts_Config import Go2_Cts_Cfg_Yu
 
 class Go2_Cts_Robot(BaseTask):
@@ -193,21 +194,11 @@ class Go2_Cts_Robot(BaseTask):
         # log additional curriculum info
         if self.cfg.terrain.mesh_type == "trimesh":
             self.extras["episode"]["terrain_level"] = torch.mean(self.terrain_levels.float())
-            # 分地形类型的课程统计（按 terrain 列比例区间映射类型）
-            _tt = self.terrain_types.float() / self.cfg.terrain.num_cols
-            _p = self.terrain.proportions
-            _tl = self.terrain_levels.float()
-            self.extras["episode"]["terrain_level_slope"] = torch.nan_to_num(_tl[_tt < _p[0]].mean())
-            self.extras["episode"]["terrain_level_rough_slope"] = torch.nan_to_num(_tl[(_tt >= _p[0]) & (_tt < _p[1])].mean())
-            self.extras["episode"]["terrain_level_stairs_down"] = torch.nan_to_num(_tl[(_tt >= _p[1]) & (_tt < _p[2])].mean())
-            self.extras["episode"]["terrain_level_stairs_up"] = torch.nan_to_num(_tl[(_tt >= _p[2]) & (_tt < _p[3])].mean())
-            self.extras["episode"]["terrain_level_obstacles"] = torch.nan_to_num(_tl[_tt >= _p[3]].mean())
-        if self.cfg.terrain.curriculum and self.cfg.commands.curriculum:
-            self.extras["episode"]["max_none_smooth_command_x"] = torch.mean(
-                self.command_ranges["lin_vel_x"][self.none_smooth_idx, 1].float())
-            self.extras["episode"]["max_smooth_slope_command_x"] = torch.mean(
-                self.command_ranges["lin_vel_x"][self.smooth_slope_idx, 1].float())
-            self.extras["episode"]["max_command_yaw"] = self.command_ranges["ang_vel_yaw"][1]
+            log_terrain_level_stats(self, self.extras["episode"])
+        if self.cfg.commands.curriculum:
+            cmd = getattr(self, "rl_gym_cmd", None)
+            self.extras["episode"]["max_command_x"] = cmd.max_command_x() if cmd else self.cfg.commands.ranges.lin_vel_x[1]
+            self.extras["episode"]["max_command_yaw"] = cmd.max_command_yaw() if cmd else self.command_ranges["ang_vel_yaw"][1]
         # send timeout info to the algorithm
         if self.cfg.env.send_timeouts:
             self.extras["time_outs"] = self.time_out_buf
@@ -384,11 +375,7 @@ class Go2_Cts_Robot(BaseTask):
         """
         env_ids = (self.episode_length_buf % int(self.cfg.commands.resampling_time / self.dt)==0).nonzero(as_tuple=False).flatten()
         self._resample_commands(env_ids)
-        if self.cfg.commands.heading_command:
-            forward = quat_apply(self.base_quat, self.forward_vec)
-            heading = torch.atan2(forward[:, 1], forward[:, 0])
-            self.commands[:, 2] = torch.clip(0.5*wrap_to_pi(self.commands[:, 3] - heading),
-                                             self.command_ranges["ang_vel_yaw"][0], self.command_ranges["ang_vel_yaw"][1])  # 随角速度课程动态收缩/扩大
+        attach_command_manager(self).update_step()
         if self.cfg.terrain.measure_heights:
             self.measured_heights = self._get_heights()
         if self.cfg.domain_rand.push_robots and  (self.common_step_counter % self.cfg.domain_rand.push_interval == 0):
@@ -397,40 +384,9 @@ class Go2_Cts_Robot(BaseTask):
         self.foot_heights = torch.clip(
             (self.feet_pos[:, :, 2] - self._get_foot_height() - self.cfg.asset.foot_radius), 0, 1)
 
-        # 5% 全部命令归零（原地站立）
-        all_zero_mask = torch.rand(len(env_ids), device=self.device) < 0.05
-        self.commands[env_ids[all_zero_mask]] = 0.0
-
-        # 另外 5% 仅 x,y 线速度归零（原地转圈）
-        xy_zero_mask = torch.rand(len(env_ids), device=self.device) < 0.05
-        self.commands[env_ids[xy_zero_mask], :2] = 0.0
-
     def _resample_commands(self, env_ids):
-        """ Randommly select commands of some environments
-
-        Args:
-            env_ids (List[int]): Environments ids for which new commands are needed
-        """
-        if len(env_ids) == 0:
-            return
-        self.commands[env_ids, 0] = self.command_ranges["lin_vel_x"][env_ids, 0] + torch.rand(
-            len(env_ids), device=self.device) * (self.command_ranges["lin_vel_x"][env_ids, 1] -
-                                                 self.command_ranges["lin_vel_x"][env_ids, 0])
-        self.commands[env_ids, 1] = self.command_ranges["lin_vel_y"][env_ids, 0] + torch.rand(
-            len(env_ids), device=self.device) * (self.command_ranges["lin_vel_y"][env_ids, 1] -
-                                                 self.command_ranges["lin_vel_y"][env_ids, 0])
-        if self.cfg.commands.heading_command:
-            self.commands[env_ids, 3] = torch_rand_float(self.command_ranges["heading"][0],
-                                                         self.command_ranges["heading"][1], (len(env_ids), 1),
-                                                         device=self.device).squeeze(1)
-        else:
-            self.commands[env_ids, 2] = self.command_ranges["ang_vel_yaw"][0] + torch.rand(
-                len(env_ids), device=self.device) * (self.command_ranges["ang_vel_yaw"][1] -
-                                                     self.command_ranges["ang_vel_yaw"][0])
-
-        # set small commands to zero
-        self.commands[env_ids, :2] *= (torch.norm(self.commands[env_ids, :2], dim=1)
-                                       > self.cfg.commands.min_norm).unsqueeze(1)
+        """Terrain-aware command sampling via ``rl_gym_cmd``."""
+        attach_command_manager(self).resample(env_ids)
 
     def _compute_torques(self, actions):
         """ Compute torques from actions.
@@ -530,6 +486,9 @@ class Go2_Cts_Robot(BaseTask):
         Args:
             env_ids (List[int]): ids of environments being reset
         """
+        # Velocity curriculum is owned by ``rl_gym_cmd``; skip legacy per-env ranges.
+        if getattr(self, "rl_gym_cmd", None) is not None:
+            return
         if not self.cfg.commands.curriculum:
             return
 

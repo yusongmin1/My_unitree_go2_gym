@@ -1,4 +1,4 @@
-# PIE actor-critic ported from parkour_mjlab, adapted to this repo's flat-tensor API.
+# PIE actor-critic: proof-loco style depth CNN + proprio encoder → GRU estimator.
 
 from __future__ import annotations
 
@@ -38,10 +38,13 @@ def _mlp(in_dim, out_dim, hidden_dims, activation: nn.Module) -> nn.Sequential:
 class ActorCriticPIE(nn.Module):
     """PIE estimator + actor MLP + critic MLP.
 
-    Actor path (mjlab PIE):
-      history MLP + depth CNN -> transformer fuse -> GRU memory
-      -> (vel, map_latent, foot, vae_z) latent concat with proprio -> actor
-    Aux heads: successor decoder, height decoder; losses computed in PPO_PIE.
+    Estimator (proof-loco style):
+      prop_encoder(obs_hist) -> prop_latent
+      depth CNN(+projection) -> cnn_latent
+      GRU(cat(prop_latent, cnn_latent)) -> memory
+      -> (vel, map_latent, foot, vae_z) concat with proprio -> actor
+
+    Aux heads: successor decoder, height decoder; losses in PPO_PIE.
     """
 
     is_recurrent = True
@@ -52,27 +55,25 @@ class ActorCriticPIE(nn.Module):
         num_critic_obs,
         num_actions,
         history_dim,
-        depth_shape=(2, 60, 86),
+        depth_shape=(2, 23, 44),
         velocity_dim=3,
         height_map_dim=198,
         foot_dim=4,
-        token_dim=64,
+        prop_latent_dim=32,
+        prop_encoder_dims=(128, 64),
+        cnn_latent_dim=32,
+        cnn_projection_dims=(128,),
         map_latent_dim=16,
         vae_latent_dim=16,
         memory_hidden_dim=128,
         memory_num_layers=1,
-        history_hidden_dims=(256, 128),
         successor_decoder_dims=(64, 128),
         height_decoder_dims=(64, 128),
-        output_channels=(32, 64, 64),
-        kernel_size=(8, 4, 3),
-        stride=(4, 2, 1),
+        output_channels=(4, 1),
+        kernel_size=(3, 3),
+        stride=(1, 1),
         padding=0,
-        attention_heads=1,
-        transformer_layers=2,
-        transformer_ff_dim=256,
-        transformer_dropout=0.0,
-        cnn_activation="elu",
+        cnn_activation="relu",
         actor_hidden_dims=None,
         critic_hidden_dims=None,
         activation="elu",
@@ -104,41 +105,42 @@ class ActorCriticPIE(nn.Module):
             self.depth_channels * self.depth_height * self.depth_width
         )
 
-        self.token_dim = int(token_dim)
+        self.prop_latent_dim = int(prop_latent_dim)
+        self.cnn_latent_dim = int(cnn_latent_dim)
         self.map_latent_dim = int(map_latent_dim)
         self.vae_latent_dim = int(vae_latent_dim)
         self.memory_hidden_dim = int(memory_hidden_dim)
         self.memory_num_layers = int(memory_num_layers)
 
         act = get_activation(activation)
-        cnn_act_name = cnn_activation
+        cnn_act = get_activation(cnn_activation)
 
-        self.history_encoder = _mlp(
-            self.history_dim, self.token_dim, list(history_hidden_dims), act
+        # ---- proprio history encoder (本体 latent) ----
+        self.prop_encoder = _mlp(
+            self.history_dim,
+            self.prop_latent_dim,
+            list(prop_encoder_dims),
+            act,
         )
-        self.depth_encoder = self._make_depth_encoder(
+
+        # ---- depth CNN + projection (proof-loco) ----
+        self.depth_cnn, cnn_flat_dim = self._make_depth_cnn(
             list(output_channels),
             list(kernel_size),
             list(stride),
             padding,
-            cnn_act_name,
+            cnn_act,
         )
-        self.depth_token_norm = nn.LayerNorm(self.token_dim)
+        self.cnn_projection = _mlp(
+            cnn_flat_dim,
+            self.cnn_latent_dim,
+            list(cnn_projection_dims),
+            cnn_act,
+        )
 
-        transformer_layer = nn.TransformerEncoderLayer(
-            d_model=self.token_dim,
-            nhead=int(attention_heads),
-            dim_feedforward=int(transformer_ff_dim),
-            dropout=float(transformer_dropout),
-            activation="gelu",
-            batch_first=True,
-            norm_first=False,
-        )
-        self.cross_modal_transformer = nn.TransformerEncoder(
-            transformer_layer, num_layers=int(transformer_layers)
-        )
+        # ---- GRU: cat(prop_latent, cnn_latent) ----
         self.memory = nn.GRU(
-            input_size=2 * self.token_dim,
+            input_size=self.prop_latent_dim + self.cnn_latent_dim,
             hidden_size=self.memory_hidden_dim,
             num_layers=self.memory_num_layers,
         )
@@ -181,20 +183,20 @@ class ActorCriticPIE(nn.Module):
         Normal.set_default_validate_args = False
 
         self.memory_hidden: torch.Tensor | None = None
-        # Cache last estimate tensors for aux loss (set during act/update)
         self._last_estimates: dict | None = None
 
         print(
             f"PIE actor_in={self.actor_input_dim}, critic_in={num_critic_obs}, "
             f"depth={self.depth_shape}, hist={self.history_dim}, "
+            f"prop_lat={self.prop_latent_dim}, cnn_lat={self.cnn_latent_dim}, "
+            f"gru_in={self.prop_latent_dim + self.cnn_latent_dim}, "
             f"memory={self.memory_hidden_dim}"
         )
 
-    def _make_depth_encoder(self, channels, kernels, strides, padding, act_name):
-        channels = list(channels)
-        channels[-1] = self.token_dim
+    def _make_depth_cnn(self, channels, kernels, strides, padding, act: nn.Module):
         layers: list[nn.Module] = []
         in_ch = self.depth_channels
+        h, w = self.depth_height, self.depth_width
         for i, out_ch in enumerate(channels):
             k = kernels[min(i, len(kernels) - 1)]
             s = strides[min(i, len(strides) - 1)]
@@ -202,22 +204,24 @@ class ActorCriticPIE(nn.Module):
                 pad = int(padding[min(i, len(padding) - 1)])
             else:
                 pad = int(padding)
-            layers.extend(
-                [
-                    nn.Conv2d(in_ch, out_ch, k, stride=s, padding=pad),
-                    get_activation(act_name),
-                ]
-            )
+            layers.append(nn.Conv2d(in_ch, out_ch, k, stride=s, padding=pad))
+            # LayerNorm over (C,H,W) channels-last after permute is awkward;
+            # normalize each channel map via GroupNorm(num_groups=1) ~ LayerNorm spatial.
+            layers.append(nn.GroupNorm(1, out_ch))
+            layers.append(act.__class__())
+            h = (h + 2 * pad - k) // s + 1
+            w = (w + 2 * pad - k) // s + 1
             in_ch = out_ch
-        return nn.Sequential(*layers)
+        layers.append(nn.Flatten())
+        flat_dim = in_ch * h * w
+        return nn.Sequential(*layers), flat_dim
 
     def _encode_depth(self, depth: torch.Tensor) -> torch.Tensor:
         leading = depth.shape[:-1]
         image = depth.reshape(-1, *self.depth_shape) - 0.5
-        feature = self.depth_encoder(image)
-        tokens = feature.flatten(start_dim=2).transpose(1, 2)
-        tokens = self.depth_token_norm(tokens)
-        return tokens.reshape(*leading, tokens.shape[-2], self.token_dim)
+        flat = self.depth_cnn(image)
+        latent = self.cnn_projection(flat)
+        return latent.reshape(*leading, self.cnn_latent_dim)
 
     def _estimate_tensors(
         self,
@@ -229,21 +233,10 @@ class ActorCriticPIE(nn.Module):
         update_internal: bool,
         sample_latent: bool,
     ):
-        history_token = self.history_encoder(history)
-        depth_tokens = self._encode_depth(depth)
-        leading = history_token.shape[:-1]
-        tokens = torch.cat([history_token.unsqueeze(-2), depth_tokens], dim=-2)
-        token_count = tokens.shape[-2]
-        fused = self.cross_modal_transformer(
-            tokens.reshape(-1, token_count, self.token_dim)
-        )
-        fused = fused.reshape(*leading, token_count, self.token_dim)
-        memory_input = torch.cat(
-            [fused[..., 0, :], fused[..., 1:, :].mean(dim=-2)], dim=-1
-        )
+        prop_latent = self.prop_encoder(history)
+        cnn_latent = self._encode_depth(depth)
+        memory_input = torch.cat([prop_latent, cnn_latent], dim=-1)
 
-        # Truncated BPTT length-1 when hidden_state is provided (training mini-batch).
-        # Rollout path: update_internal=True updates self.memory_hidden.
         h0 = hidden_state if hidden_state is not None else self.memory_hidden
         memory_output, new_hidden = self.memory(memory_input.unsqueeze(0), h0)
         memory_output = memory_output.squeeze(0)
@@ -267,6 +260,8 @@ class ActorCriticPIE(nn.Module):
             "mu": mu,
             "logvar": logvar,
             "latent": latent,
+            "prop_latent": prop_latent,
+            "cnn_latent": cnn_latent,
         }
         return estimates, new_hidden
 
@@ -279,7 +274,6 @@ class ActorCriticPIE(nn.Module):
         self.memory_hidden[:, dones.bool(), :] = 0.0
 
     def get_hidden_states(self):
-        # Critic is feed-forward; only actor GRU state is tracked.
         return self.memory_hidden, None
 
     def init_hidden(self, num_envs: int, device):

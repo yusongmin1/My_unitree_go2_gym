@@ -74,9 +74,9 @@ class Go2_AMP_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         terrain_width = 8.
         num_rows= 10 # number of terrain rows (levels)
         num_cols = 20 # number of terrain cols (types)
-        # terrain types: [smooth slope, rough slope, stairs up, stairs down, discrete]
-        # (no vision → no parkour gaps/bridges)
-        terrain_proportions = [0.15, 0.15, 0.3, 0.3, 0.1]
+        # [smooth_slope, rough_slope, stairs_down, stairs_up, obstacles, flat]
+        terrain_proportions = [0.15, 0.15, 0.25, 0.30, 0.10, 0.05]
+        terrain_names = ("smooth_slope", "rough_slope", "stairs_down", "stairs_up", "obstacles", "flat")
         add_roughness = True
         height = [0.01, 0.04]
         downsampled_scale = 0.2
@@ -87,7 +87,11 @@ class Go2_AMP_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         max_curriculum = 2.0
         num_commands = 4 # default: lin_vel_x, lin_vel_y, ang_vel_yaw, heading (in heading mode ang_vel_yaw is recomputed from heading error)
         resampling_time = 10. # time before command are changed[s]
-        heading_command = True # if true: compute ang vel command from heading error
+        heading_command = True # stairs only; other terrains sample yaw directly via rl_gym_cmd
+        heading_terrains = ("stairs_up", "stairs_down")
+        stand_prob = 0.05
+        spin_prob = 0.05
+        limit_vel_prob = 0.15
         class ranges:
             lin_vel_x = [-1.0,1.0] # min max [m/s]
             lin_vel_y = [-0.8,0.8]   # min max [m/s]
@@ -130,6 +134,7 @@ class Go2_AMP_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         file = '{LEGGED_GYM_ROOT_DIR}/resources/robots/go2/urdf/go2.urdf'
         name = "go2"
         foot_name = "foot"
+        foot_radius = 0.022
         penalize_contacts_on = ["thigh", "calf","base"]
         terminate_after_contacts_on = ["base"]
         disable_gravity = False
@@ -204,14 +209,17 @@ class Go2_AMP_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             action_smoothness = -0.01
             # stumble = -0.5
             hip_pos=-0.1
-            # feet_slip = -0.2
+            feet_slip = -2.0  # 仅原地转圈环境：触地足端打滑惩罚
             feet_regulation = -0.05
+            turn_in_place_contact = 2.0  # 原地转圈：对角步态 (FL-RR / FR-RL)
+            stand_still_contact = 1.0    # 静止：四脚触地
+            # foot_clearance=-0.01
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
         foot_clearance_tracking_sigma=0.01
         base_height_target = 0.35
         max_contact_force = 100. # forces above this value are penalized
-        # clearance_height_target=-0.2
+        clearance_height_target=-0.2
     class normalization:
         class obs_scales:
             lin_vel = 2.0
