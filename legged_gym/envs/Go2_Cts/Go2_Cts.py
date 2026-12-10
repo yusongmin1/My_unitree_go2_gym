@@ -460,14 +460,16 @@ class Go2_Cts_Robot(BaseTask):
         if not self.init_done:
             # don't change on initial reset
             return
-        distance = torch.norm(self.root_states[env_ids, :2] - self.env_origins[env_ids, :2], dim=1)
-        # robots that walked far enough progress to harder terains
+        # Peak distance this episode (not final pose): reaching another tile upgrades
+        cmd = attach_command_manager(self)
+        distance = cmd.episode_max_distance(env_ids)
         move_up = distance > self.terrain.env_length / 2
-        # robots that walked less than half of their required distance go to simpler terrains
         if "tracking_lin_vel" in self.episode_sums.keys():
             move_down = (self.episode_sums["tracking_lin_vel"][env_ids] / self.max_episode_length_s
                          < (self.reward_scales["tracking_lin_vel"] / self.dt) * 0.5) * ~move_up
             self.terrain_levels[env_ids] += 1 * move_up - 1 * move_down
+        else:
+            self.terrain_levels[env_ids] += 1 * move_up
         mask = self.terrain_levels[env_ids] >= self.max_terrain_level
         self.success_ids = env_ids[mask]
         mask = self.terrain_levels[env_ids] < 0
@@ -479,6 +481,7 @@ class Go2_Cts_Robot(BaseTask):
             torch.clip(self.terrain_levels[env_ids], 0),
         )  # (the minumum level is zero)
         self.env_origins[env_ids] = self.terrain_origins[self.terrain_levels[env_ids], self.terrain_types[env_ids]]
+        cmd.reset_max_move_distance(env_ids)
 
     def update_command_curriculum(self, env_ids):
         """ Implements a curriculum of increasing commands

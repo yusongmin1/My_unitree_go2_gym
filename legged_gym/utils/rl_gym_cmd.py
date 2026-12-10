@@ -2,7 +2,7 @@
 
 Ported from ``go2_rl_lab/cmd_utils/rl_gym_cmd.py`` (Isaac Lab) and adapted to
 Isaac Gym / legged_gym env buffers. Shared by Go2_DreamWaQ, Go2_AMP_DreamWaQ,
-Go2_Cts, Go2_AMP_Cts, and Go2_AMP_Ts.
+Go2_Cts, Go2_AMP_Cts, A2_DreamWaQ, and A2_Cts.
 """
 
 from __future__ import annotations
@@ -305,6 +305,10 @@ class RLGymCommandManager:
         self._flat_category = (
             self.terrain_names.index("flat") if "flat" in self.terrain_names else 0
         )
+        # Peak distance from env origin this episode (Isaac Lab style terrain curriculum)
+        self.max_move_distance = torch.zeros(
+            self.num_envs, dtype=torch.float, device=self.device
+        )
 
         self._refresh_env_ranges()
 
@@ -576,6 +580,11 @@ class RLGymCommandManager:
 
     def update_step(self) -> None:
         """Per-control-step: re-query position, clip speeds, toggle heading on/off."""
+        # Track farthest walk from spawn (used by terrain curriculum on reset)
+        if hasattr(self.env, "env_origins"):
+            dist = torch.norm(self._root_xy() - self.env.env_origins[:, :2], dim=1)
+            self.max_move_distance = torch.maximum(self.max_move_distance, dist)
+
         prev_heading = self.heading_enabled.clone()
         self._refresh_env_ranges()
 
@@ -591,6 +600,14 @@ class RLGymCommandManager:
 
         self._clip_commands_to_env_ranges()
         self.apply_heading()
+
+    def episode_max_distance(self, env_ids: torch.Tensor) -> torch.Tensor:
+        """Peak distance from env origin during the episode (for terrain level-up)."""
+        return self.max_move_distance[env_ids]
+
+    def reset_max_move_distance(self, env_ids: torch.Tensor) -> None:
+        """Clear peak-distance buffer after terrain curriculum consumes it."""
+        self.max_move_distance[env_ids] = 0.0
 
     def max_command_x(self) -> float:
         return float(self.global_ranges["lin_vel_x"][1])

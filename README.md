@@ -25,12 +25,12 @@
 | **标准 PPO** | `go2_jump` | `Go2_MoB/Go2_Jump/` | `PPO` / `OnPolicyRunner` |
 | **DreamwaQ** | `go2_stand` | `Go2_Stand/` | `PPO_DreamWaQ` / `DreamWaQRunner` |
 | **DreamwaQ** | `go2_dreamwaq` | `Go2_DreamWaQ/` | `PPO_DreamWaQ` / `DreamWaQRunner` |
+| **DreamwaQ** | `a2_dreamwaq` | `A2_DreamWaQ/` | `PPO_DreamWaQ` / `DreamWaQRunner` |
 | **PIE（DreamwaQ 栈）** | `go2_pie` | `Go2_PIE/` | `PPO_DreamWaQ` / `DreamWaQRunner` |
 | **AMP + DreamwaQ** | `go2_amp_dreamwaq` | `Go2_AMP_DreamWaQ/` | `PPO_DreamWaQ_AMP` / `DreamWaQRunner_AMP` |
 | **CTS** | `go2_cts` | `Go2_Cts/` | `CTS` / `OnPolicyRunnerCTS` |
+| **CTS** | `a2_cts` | `A2_Cts/` | `CTS` / `OnPolicyRunnerCTS` |
 | **AMP + CTS** | `go2_amp_cts` | `Go2_AMP_Cts/` | `AMPCTS` / `OnPolicyRunnerCTSAMP` |
-| **AMP Teacher（特权）** | `go2_amp_ts` | `Go2_AMP_Ts/` | `PPO_AMP_TS` / `OnPolicyRunnerAMP_TS` |
-| **AMP Student（蒸馏）** | `go2_amp_ts_student` | `Go2_AMP_Ts/` | `DistillPolicyRunner` + `ActorCritic_Distill`（LSTM） |
  
 ### 算法简介
 - **标准 PPO**：ETH legged_gym 原版 PPO，用于各类特技动作（trot/jump/backflip 等）。
@@ -94,6 +94,11 @@ python legged_gym/scripts/train.py --task=go2_stand --headless
 ```bash
 python legged_gym/scripts/train.py --task=go2_dreamwaq --headless
 ```
+
+```bash
+# 宇树 A2（资产来自 unitree_ros/a2_description）
+python legged_gym/scripts/train.py --task=a2_dreamwaq --headless
+```
  
 #### PIE 任务（跑酷地形，DreamwaQ 栈）
 ```bash
@@ -109,20 +114,14 @@ python legged_gym/scripts/train.py --task=go2_amp_dreamwaq --headless
 ```bash
 python legged_gym/scripts/train.py --task=go2_cts --headless
 ```
+
+```bash
+python legged_gym/scripts/train.py --task=a2_cts --headless
+```
  
 #### AMP + CTS 任务
 ```bash
 python legged_gym/scripts/train.py --task=go2_amp_cts --headless
-```
-
-#### AMP Teacher-Student 任务（先训 teacher 再蒸馏 student）
-teacher：
-```bash
-python legged_gym/scripts/train.py --task=go2_amp_ts --headless
-```
-student（从 teacher 蒸馏 LSTM）：
-```bash
-python legged_gym/scripts/train.py --task=go2_amp_ts_student --headless
 ```
  
  
@@ -169,6 +168,10 @@ python legged_gym/scripts/play_dreamwaq.py --task=go2_dreamwaq
 ```
 
 ```bash
+python legged_gym/scripts/play_dreamwaq.py --task=a2_dreamwaq
+```
+
+```bash
 python legged_gym/scripts/play_dreamwaq.py --task=go2_amp_dreamwaq
 ```
  
@@ -181,18 +184,14 @@ python legged_gym/scripts/play_dreamwaq.py --task=go2_pie
 ```bash
 python legged_gym/scripts/play_cts.py --task=go2_cts
 ```
+
+```bash
+python legged_gym/scripts/play_cts.py --task=a2_cts
+```
  
 #### AMP + CTS 任务
 ```bash
 python legged_gym/scripts/play_amp_cts.py --task=go2_amp_cts
-```
-
-#### AMP Teacher-Student 任务
-```bash
-python legged_gym/scripts/play_amp_ts.py --task=go2_amp_ts
-```
-```bash
-python legged_gym/scripts/play_amp_ts_student.py --task=go2_amp_ts_student
 ```
 
 #### AMP 动作数据回放（查看 mocap 参考动作，isaacgym 版）
@@ -254,6 +253,12 @@ python deploy_mujoco/sim2sim_go2_stand.py
 python deploy_mujoco/sim2sim_go2_dreamwaq.py
 ```
 
+```bash
+# 宇树 A2；默认平地，加 --terrain 用楼梯场景
+python deploy_mujoco/sim2sim_a2_dreamwaq.py
+python deploy_mujoco/sim2sim_a2_dreamwaq.py --terrain
+```
+
 #### AMP + DreamwaQ 任务（加载 policy_dwaq.pt）
 ```bash
 python deploy_mujoco/sim2sim_go2_amp_dreamwaq.py
@@ -264,14 +269,14 @@ python deploy_mujoco/sim2sim_go2_amp_dreamwaq.py
 python deploy_mujoco/sim2sim_go2_cts.py
 ```
 
+```bash
+python deploy_mujoco/sim2sim_a2_cts.py
+python deploy_mujoco/sim2sim_a2_cts.py --terrain
+```
+
 #### AMP + CTS 任务（加载 policy_cts.pt）
 ```bash
 python deploy_mujoco/sim2sim_go2_amp_cts.py
-```
-
-#### AMP Teacher-Student 任务（student LSTM 部署，加载 policy_amp_ts.pt）
-```bash
-python deploy_mujoco/sim2sim_go2_amp_ts_student.py
 ```
 
 #### PIE 任务（深度相机 + GRU；默认自动加载最新 checkpoint）
@@ -300,15 +305,16 @@ python deploy_mujoco/sim2sim_go2_pie.py --load_model logs/go2_pie/<run>/model_xx
 │   │   ├── base/                 # 基类（BaseTask / LeggedRobotCfg 等）
 │   │   ├── Go2_MoB/              # 标准 PPO: trot / stairs / jump
 │   │   ├── Go2_Stand/            # DreamwaQ: go2_stand（倒立/直立/四足）
-│   │   ├── Go2_DreamWaQ/         # DreamwaQ 任务
+│   │   ├── Go2_DreamWaQ/         # DreamwaQ 任务（Go2）
+│   │   ├── A2_DreamWaQ/          # DreamwaQ 任务（Unitree A2）
 │   │   ├── Go2_PIE/              # PIE 跑酷任务（DreamwaQ 栈 + 跑酷地形）
 │   │   ├── Go2_AMP_DreamWaQ/     # AMP + DreamwaQ 任务
-│   │   ├── Go2_Cts/              # CTS 任务
+│   │   ├── Go2_Cts/              # CTS 任务（Go2）
+│   │   ├── A2_Cts/               # CTS 任务（Unitree A2）
 │   │   ├── Go2_AMP_Cts/          # AMP + CTS 任务
-│   │   ├── Go2_AMP_Ts/           # AMP Teacher-Student 任务（teacher + student 配置）
-│   │   └── __init__.py           # 注册全部 12 个 task
+│   │   └── __init__.py           # 注册全部 task
 │   ├── scripts/                  # train.py + 各算法的 play 脚本
-│   └── utils/                    # task_registry（动态 runner 调度）/ helpers / terrain
+│   └── utils/                    # task_registry（动态 runner 调度）/ helpers / terrain / rl_gym_cmd
 ├── rsl_rl/                       # 算法库（PPO / DreamwaQ / AMP / CTS 全部共存）
 │   └── rsl_rl/
 │       ├── algorithms/           # PPO, PPO_DreamWaQ, PPO_DreamWaQ_AMP, CTS, AMPCTS, AMPDiscriminator
@@ -316,8 +322,9 @@ python deploy_mujoco/sim2sim_go2_pie.py --load_model logs/go2_pie/<run>/model_xx
 │       ├── runners/              # OnPolicyRunner, DreamWaQRunner, OnPolicyRunnerCTS 等
 │       ├── storage/              # RolloutStorage, RolloutStorageDreamWaQ, RolloutStorageCTS, ReplayBuffer
 │       └── datasets/             # AMPLoader（AMP 动作数据加载）
+├── resources/robots/             # go2 / a2（a2 来自 unitree_ros a2_description）
 ├── datasets/                     # AMP 动作捕捉数据（mocap_motions_go2 / mocap_motions_a1）
-├── deploy_mujoco/                # Sim2Sim 部署脚本（标准 PPO / DreamwaQ / CTS / AMP / AMP_TS）+ 手柄/箭头工具
+├── deploy_mujoco/                # Sim2Sim 部署脚本（标准 PPO / DreamwaQ / CTS / AMP）+ 手柄/箭头工具
 ├── resources/                    # 机器人资产（urdf / mjcf / mesh）
 └── logs/                         # 训练日志（按算法分类）
 ```
@@ -327,42 +334,44 @@ python deploy_mujoco/sim2sim_go2_pie.py --load_model logs/go2_pie/<run>/model_xx
 # TODO List
 - [X] 1.  jump任务原地转圈不行，参考go2_trot的修改command即可解决此问题  2026/8/16
 - [ ] 2.  jump和trot 原地转圈会偏离原始位置，原地站立由于相位的原因会抖动
-- [ ] 4.  trot 的原地转圈在isaacgym中看到基座有点晃动，需要修改
-- [ ] 5.  stand 任务关节抖动，静止时后退，没有下落控制，粗糙地面没有加入训练 ,准备把倒立，直立，平地放到一个模型中去训练，直接粗糙地形，加相位
-- [ ] 6.  跳远 以及空翻任务要修改粗糙地面上，使用amp任务，在行走的状态下可以切换
-- [x] 7.  dreamwaq原理写的有问题，需要修改 2026/9/6 已修改好dreamwaq任务的原理
-- [x] 8.  爬楼梯任务走停住会翻车 dreamwaq任务，不会立即刹停，修改网络后会立刻刹停，cts任务本就可以立即刹停 2026/9/6
-- [ ] 9.  步态规范程度不如dreamwaq 还有吴金泽那篇
-- [ ] 10. 后退拖地，步态奖励没有生效
-- [ ] 11. amp数据集质量不高,前进的数据集质量较差，行走时基座晃动amp任务数据质量的问题
-- [x] 12. 站歪,critic删除随机化信息
-- [ ] 13. 原地转圈拖地，amp比不加amp效果好，但还不是正确的思路
-- [x] 14. 速度采样有死区，在amp任务中存在某些关节角度下发command不动的现象 2026/8/22 ,reset_dof_pos 0.5到1.5,尽量覆盖全部空间，此外对于amp任务，要等待至机器人可以完整上楼梯，否则会卡住导致command死区
-- [x] 15. 四条腿抬脚高度和抬脚时间不一致，推测是feet_air_time奖励的影响，去掉feet_air_time奖励，发现四条腿抬脚高度趋于一致，amp_cts任务提供的是加上的，其他任务没有加，可以进行对比2026/8/24
-- [x] 16. 下楼梯会滑下去，滑下去也会失控
-- [x] 17. 下楼梯后腿绊在楼梯上导致翻倒,dreamwaq任务,这是奖励的问题,小狗腿部太短，正常下楼梯会有腿部和楼梯的碰撞，碰撞奖励删除就不会出现此问题,
+- [ ] 3.  trot 的原地转圈在isaacgym中看到基座有点晃动，需要修改
+- [ ] 4.  stand 任务关节抖动，静止时后退，没有下落控制，粗糙地面没有加入训练 ,准备把倒立，直立，平地放到一个模型中去训练，直接粗糙地形，加相位
+- [ ] 5.  跳远 以及空翻任务要修改粗糙地面上，使用amp任务，在行走的状态下可以切换
+- [x] 6.  dreamwaq原理写的有问题，需要修改 2026/9/6 已修改好dreamwaq任务的原理
+- [x] 7.  爬楼梯任务走停住会翻车 dreamwaq任务，不会立即刹停，修改网络后会立刻刹停，cts任务本就可以立即刹停 2026/9/6
+- [ ] 8.  步态规范程度不如dreamwaq 还有吴金泽那篇
+- [ ] 9.  后退拖地，步态奖励没有生效
+- [ ] 10. amp数据集质量不高,前进的数据集质量较差，行走时基座晃动amp任务数据质量的问题
+- [x] 11. 站歪,critic删除随机化信息
+- [ ] 12. 原地转圈拖地，amp比不加amp效果好，但还不是正确的思路
+- [x] 13. 速度采样有死区，在amp任务中存在某些关节角度下发command不动的现象 2026/8/22 ,reset_dof_pos 0.5到1.5,尽量覆盖全部空间，此外对于amp任务，要等待至机器人可以完整上楼梯，否则会卡住导致command死区
+- [x] 14. 四条腿抬脚高度和抬脚时间不一致，推测是feet_air_time奖励的影响，去掉feet_air_time奖励，发现四条腿抬脚高度趋于一致，amp_cts任务提供的是加上的，其他任务没有加，可以进行对比2026/8/24
+- [x] 15. 下楼梯会滑下去，滑下去也会失控
+- [x] 16. 下楼梯后腿绊在楼梯上导致翻倒,dreamwaq任务,这是奖励的问题,小狗腿部太短，正常下楼梯会有腿部和楼梯的碰撞，碰撞奖励删除就不会出现此问题,
+- [ ] 17. 下楼梯虽然不会摔倒，但是没有采用对角步态，不是那么稳定
 - [ ] 18. 走歪
 - [x] 19. 后退不走直线
 - [x] 20. 横着走特别慢 amp任务 2026/9/14 修改amp obs解决此问题
 - [ ] 21. 横着走会摔倒，dreamwaq任务已经不会摔倒了
 - [x] 22. 一个楼梯没上去，后腿会发疯,添加转子惯量后此现象消失
-- [ ] 23. 速度过低时机器人在楼梯上被卡住，第一次上楼梯有一个比较严重的磕碰
-- [ ] 24. 高速度高角速度失稳
-- [ ] 25. amp 3m/s的速度在不平坦地形上奔跑
-- [ ] 26. 自身负载还不够大
-- [x] 27. 平地发疯，在仿真中就能看出来
-- [x] 28. 后退不会回到正确的位置
-- [x] 29. 爬楼梯后腿使用大腿跨越楼梯，这是不正确的思路,stumble奖励系数过大
-- [x] 30. go2温度高了之后性能下降，torque_multiplier_range 改为 0.8 1.2 会明显感受到原来的性能下降现象减少
-- [ ] 31. ts任务随机崩掉
-- [ ] 32. 机器人行走有时候基座有横滚不平，pitch角度不平
-- [ ] 33. 高速运动时基座高度降低,
-- [ ] 34. 上楼梯的时候基座偏低,容易磕碰到腿部
-- [ ] 34. 鲁棒性不如moe cts开源框架
-- [ ] 35. parkour (PIE)
-- [ ] 36. 不添加惯量就发疯，moe-cts不添加惯量也没事
-- [ ] 37. 删除碰撞之后左脚踩右脚
-- [ ] 38. 对称性奖励，不是硬限制，改为数据扩充
+- [ ] 23. 速度过低时机器人在楼梯上被卡住，下楼梯较为明显
+- [ ] 24. 第一次上楼梯有一个比较严重的磕碰
+- [ ] 25. 倒着下楼梯后会磕碰到地面
+- [ ] 26. 高速度高角速度失稳
+- [ ] 27. amp 3m/s的速度在不平坦地形上奔跑
+- [ ] 28. 自身负载还不够大
+- [x] 29. 平地发疯，在仿真中就能看出来
+- [x] 30. 后退不会回到正确的位置
+- [x] 31. 爬楼梯后腿使用大腿跨越楼梯，这是不正确的思路,stumble奖励系数过大
+- [x] 32. go2温度高了之后性能下降，torque_multiplier_range 改为 0.8 1.2 会明显感受到原来的性能下降现象减少
+- [ ] 33. 机器人行走有时候基座有横滚不平，pitch角度不平
+- [ ] 34. 高速运动时基座高度降低,
+- [ ] 35. 上楼梯的时候基座偏低,容易磕碰到腿部
+- [ ] 36. 鲁棒性不如moe cts开源框架
+- [ ] 37. parkour (PIE)
+- [ ] 38. 不添加惯量就发疯，moe-cts不添加惯量也没事
+- [ ] 39. 删除碰撞之后左脚踩右脚
+- [ ] 40. 对称性奖励，不是硬限制，改为数据扩充
 
 # 参考文章
 https://arxiv.org/pdf/2205.02824
@@ -408,4 +417,4 @@ https://github.com/InternRobotics/HIMLoco
 
 ### 地形感知速度命令
 
-`Go2_DreamWaQ` / `Go2_AMP_DreamWaQ` / `Go2_Cts` / `Go2_AMP_Cts` / `Go2_AMP_Ts` 共用 [`legged_gym/utils/rl_gym_cmd.py`](legged_gym/utils/rl_gym_cmd.py)。地形比例、heading、楼梯速度课程等说明见 **[README_CMD.md](README_CMD.md)**。
+`Go2_DreamWaQ` / `A2_DreamWaQ` / `Go2_AMP_DreamWaQ` / `Go2_Cts` / `A2_Cts` / `Go2_AMP_Cts` 共用 [`legged_gym/utils/rl_gym_cmd.py`](legged_gym/utils/rl_gym_cmd.py)。地形比例、heading、楼梯速度课程等说明见 **[README_CMD.md](README_CMD.md)**。

@@ -41,7 +41,8 @@ plt.rcParams['xtick.labelsize'] = 15      # 坐标轴刻度
 plt.rcParams['ytick.labelsize'] = 15
 plt.rcParams['legend.fontsize'] = 14
 
-x_vel_max, y_vel_max, yaw_vel_max = 1.5, 1.0, 1.5
+x_vel_max, y_vel_max, yaw_vel_max = 4.0, 1.0, 1.5
+GO2_GEARS = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
 
 
 def quaternion_to_euler_array(quat):
@@ -290,7 +291,7 @@ def pd_control(target_q, q, kp, target_dq, dq, kd, cfg):
 
 def run_mujoco(policy, cfg):
     vel_arrow = VelocityArrowViewer(max_cmd=(x_vel_max, y_vel_max, yaw_vel_max),
-                                    gears=[0.5, 1.0, 1.5, 2.0])
+                                    gears=GO2_GEARS)
     pd_mode = PdModeController(
         num_actions=cfg.env.num_actions,
         joystick=vel_arrow.joystick if vel_arrow.use_joystick else None,

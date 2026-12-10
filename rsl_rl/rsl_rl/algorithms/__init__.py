@@ -35,4 +35,3 @@ from .ppo_pie import PPO_PIE
 from .amp_discriminator import AMPDiscriminator
 from .cts import CTS
 from .amp_cts import AMPCTS
-from .ppo_amp_ts import PPO_AMP_TS

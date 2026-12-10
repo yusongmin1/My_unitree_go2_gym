@@ -17,7 +17,8 @@ from viewer_utils import VelocityArrowViewer
 import pygame
 from threading import Thread
 
-x_vel_max, y_vel_max, yaw_vel_max = 1.5, 1.0, 1.0
+x_vel_max, y_vel_max, yaw_vel_max = 4.0, 1.0, 1.0
+GO2_GEARS = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
     
 def quaternion_to_euler_array(quat):
     # Ensure quaternion is in the correct format [x, y, z, w]
@@ -83,7 +84,8 @@ def run_mujoco(policy, cfg):
         None
     """
     # 初始化手柄/键盘输入 + 箭头绘制工具（手柄优先，无手柄回退键盘）
-    vel_arrow = VelocityArrowViewer(max_cmd=(x_vel_max, y_vel_max, yaw_vel_max))
+    vel_arrow = VelocityArrowViewer(max_cmd=(x_vel_max, y_vel_max, yaw_vel_max),
+                                    gears=GO2_GEARS)
     model = mujoco.MjModel.from_xml_path(cfg.sim_config.mujoco_model_path)
     
     model.opt.timestep = cfg.sim_config.dt

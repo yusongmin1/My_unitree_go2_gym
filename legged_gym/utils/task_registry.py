@@ -35,7 +35,7 @@ import torch
 import numpy as np
 from typing import Union
 from rsl_rl.env import VecEnv
-from rsl_rl.runners import OnPolicyRunner, DreamWaQRunner, DreamWaQRunner_AMP, PIERunner, OnPolicyRunnerCTS, OnPolicyRunnerCTSAMP, OnPolicyRunnerAMP_TS, DistillPolicyRunner
+from rsl_rl.runners import OnPolicyRunner, DreamWaQRunner, DreamWaQRunner_AMP, PIERunner, OnPolicyRunnerCTS, OnPolicyRunnerCTSAMP
 
 from legged_gym import LEGGED_GYM_ROOT_DIR, LEGGED_GYM_ENVS_DIR
 from .helpers import get_args, update_cfg_from_args, class_to_dict, get_load_path, set_seed, parse_sim_params
@@ -146,9 +146,6 @@ class TaskRegistry():
         train_cfg_dict = class_to_dict(train_cfg)
         runner = eval(train_cfg_dict["runner_class_name"])
         runner = runner(env, train_cfg_dict, log_dir, device=args.rl_device)
-        # AMP Teacher-Student 蒸馏：student 必须从已训练的 teacher checkpoint 继续加载
-        if train_cfg_dict["runner_class_name"] == "DistillPolicyRunner":
-            train_cfg.runner.resume = True
         resume = train_cfg.runner.resume
 
         if resume:

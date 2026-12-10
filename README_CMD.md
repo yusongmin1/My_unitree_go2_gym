@@ -3,9 +3,9 @@
 本仓库将 Isaac Lab 侧的 `rl_gym_cmd` 采样约定移植为 legged_gym 共享库：
 
 - 实现：[`legged_gym/utils/rl_gym_cmd.py`](legged_gym/utils/rl_gym_cmd.py)
-- 接入任务：`Go2_DreamWaQ`、`Go2_AMP_DreamWaQ`、`Go2_Cts`、`Go2_AMP_Cts`、`Go2_AMP_Ts`（含 student）
+- 接入任务：`Go2_DreamWaQ`、`A2_DreamWaQ`、`Go2_AMP_DreamWaQ`、`Go2_Cts`、`A2_Cts`、`Go2_AMP_Cts`
 
-各任务通过 `attach_command_manager(env)` 调用同一套重采样与 heading 逻辑，避免五处复制粘贴。
+各任务通过 `attach_command_manager(env)` 调用同一套重采样与 heading 逻辑，避免多处复制粘贴。
 
 ## 设计目标
 
@@ -127,6 +127,19 @@ yaw = clip(stiffness * wrap(heading_target - robot_heading), yaw_lo, yaw_hi)
 ```
 
 站立 / 转圈 env 保留直接 yaw，不进 heading 闭环。
+
+同时维护本局相对 `env_origins` 的**最远距离** `max_move_distance`（每步 `max`），供地形难度课程使用。
+
+## 地形难度课程（最远距离）
+
+与 Isaac Lab 一致：升级看本局走过的**峰值距离**，不是 reset 瞬间的位置。
+
+```text
+move_up   = max_move_distance > env_length / 2   # 最远曾走出半格 ≈ 踩到邻格
+move_down = max_move_distance < ||cmd_xy|| * episode_s * 0.5 且非 move_up
+```
+
+实现：`rl_gym_cmd.update_step()` 累计峰值；各任务 `_update_terrain_curriculum` 读 `episode_max_distance`，再用 `reset_max_move_distance` 清零。中途重采命令**不会**清掉峰值。
 
 ## 任务侧接入方式
 

@@ -1,7 +1,7 @@
 from sim2sim_config_loader import load_cfg
-Go2_AMP_Ts_Student_Cfg_Yu = load_cfg(
-    "legged_gym/envs/Go2_AMP_Ts/Go2_AMP_Ts_Student_Config.py",
-    "Go2_AMP_Ts_Student_Cfg_Yu",
+A2_Cts_Cfg_Yu = load_cfg(
+    "legged_gym/envs/A2_Cts/A2_Cts_Config.py",
+    "A2_Cts_Cfg_Yu",
 )
 import math
 import numpy as np
@@ -13,24 +13,42 @@ import torch
 import time
 from viewer_utils import VelocityArrowViewer
 
-# 命令最大值：前进速度 1.5
-x_vel_max, y_vel_max, yaw_vel_max = 1.5, 1.0, 1.5
+# 命令最大值：前进 4.0；档位每档 +0.5 m/s
+x_vel_max, y_vel_max, yaw_vel_max = 4.0, 1.0, 1.5
+A2_GEARS = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
+
+# MuJoCo body-tree qpos: FL,RL,FR,RR → Isaac/policy: FL,FR,RL,RR
+ISAAC_FROM_MJ = np.array([0, 1, 2, 6, 7, 8, 3, 4, 5, 9, 10, 11], dtype=np.int64)
+ISAAC_DOF_NAMES = [
+    "FL_hip_joint", "FL_thigh_joint", "FL_calf_joint",
+    "FR_hip_joint", "FR_thigh_joint", "FR_calf_joint",
+    "RL_hip_joint", "RL_thigh_joint", "RL_calf_joint",
+    "RR_hip_joint", "RR_thigh_joint", "RR_calf_joint",
+]
+
+
+def default_dof_pos_from_cfg(cfg) -> np.ndarray:
+    angles = cfg.init_state.default_joint_angles
+    return np.array([angles[n] for n in ISAAC_DOF_NAMES], dtype=np.double)
 
 def get_obs(data,model):
-    '''Extracts an observation from the mujoco data structure
-    '''
-    q = data.qpos[7:19].astype(np.double)
-    dq = data.qvel[6:].astype(np.double)
+    '''Extracts an observation; remaps joints to Isaac Gym order (FL,FR,RL,RR).'''
+    q_mj = data.qpos[7:19].astype(np.double)
+    dq_mj = data.qvel[6:].astype(np.double)
+    q = q_mj[ISAAC_FROM_MJ]
+    dq = dq_mj[ISAAC_FROM_MJ]
     quat = data.qpos[3:7].astype(np.double)[[1, 2, 3, 0]]
     r = R.from_quat(quat)
     v = r.apply(data.qvel[:3], inverse=True).astype(np.double)  # In the base frame
-    omega = data.qvel[3:6].astype(np.double)
+    omega = data.qvel[3:6].astype(np.double)  # freejoint angvel already body frame
     gvec = r.apply(np.array([0., 0., -1.]), inverse=True).astype(np.double)
     base_pos = data.qpos[0:3].astype(np.double)
+    # A2 MJCF has no separate *foot* bodies (contact spheres live on calf); keep safe defaults
     foot_positions = []
+    foot_forces = 0.0
     for i in range(model.nbody):
-        body_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, i)
-        if 'foot' in body_name:
+        body_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, i) or ""
+        if "foot" in body_name or body_name.endswith("_calf"):
             foot_positions.append(data.xpos[i][2].copy().astype(np.double))
             foot_forces = data.cfrc_ext[i][2].copy().astype(np.double)
     return (q, dq, quat, v, omega, gvec, base_pos, foot_positions, foot_forces)
@@ -54,20 +72,19 @@ def run_mujoco(policy, cfg):
         None
     """
     # 初始化手柄/键盘输入 + 箭头绘制工具（手柄优先，无手柄回退键盘）
-    # 楼梯任务四档（按 vx 定义，vy/yaw 同比缩放；max_cmd=1.5/1.0/1.5）:
-    #   vx: 0.5 / 1.0 / 1.5 / 2.0
-    #   vy: 0.33 / 0.67 / 1.0 / 1.33
-    #   yaw: 0.5 / 1.0 / 1.5 / 2.0
-    # L2 降档 / R2 升档
+    # A2：vx 最大 4 m/s，档位 0.5→4.0 每档 +0.5；LB/RB 降/升档
     vel_arrow = VelocityArrowViewer(max_cmd=(x_vel_max, y_vel_max, yaw_vel_max),
-                                    gears=[0.5, 1.0, 1.5, 2.0])
+                                    gears=A2_GEARS)
     model = mujoco.MjModel.from_xml_path(cfg.sim_config.mujoco_model_path)
 
     model.opt.timestep = cfg.sim_config.dt
 
     data = mujoco.MjData(model)
     num_actuated_joints = cfg.env.num_actions  # This should match the number of actuated joints in your model
-    data.qpos[-num_actuated_joints:] = cfg.robot_config.default_dof_pos
+    # qpos = MuJoCo FL,RL,FR,RR; default_dof_pos = Isaac FL,FR,RL,RR
+    qpos_mj = np.zeros(num_actuated_joints, dtype=np.double)
+    qpos_mj[ISAAC_FROM_MJ] = cfg.robot_config.default_dof_pos
+    data.qpos[-num_actuated_joints:] = qpos_mj
 
     mujoco.mj_step(model, data)
 
@@ -82,16 +99,15 @@ def run_mujoco(policy, cfg):
 
         action = np.zeros((cfg.env.num_actions), dtype=np.double)
 
-        # AMP_TS student 为 LSTM 网络：输入单帧 45 维 obs，h/c 状态由 jit policy 内部维护
         hist_obs = deque()
-        for _ in range(2):
+        for _ in range(6):
             hist_obs.append(np.zeros([1, 45], dtype=np.double))
 
         count_lowlevel = 1
 
 
         np.set_printoptions(formatter={'float': '{:0.4f}'.format})
-        policy_input = np.zeros([1, cfg.env.num_observations], dtype=np.float32)
+        policy_input = np.zeros([1, cfg.env.num_observations*6], dtype=np.float32)
 
         sim_step = 0
         while True:  # 无限循环，直到手动关闭程序
@@ -122,8 +138,9 @@ def run_mujoco(policy, cfg):
                 hist_obs.append(obs)
                 hist_obs.popleft()
 
-                # policy 输入 = 当前帧 obs（LSTM h/c 状态在 jit policy 内部）
-                policy_input[0, :] = hist_obs[-1][0, :]
+                # policy 输入 = 6 帧 obs 拼接（前 5 帧喂 student_encoder，最后 1 帧为当前 obs）
+                for i in range(6):
+                    policy_input[0, i * 45 : (i + 1) * 45] = hist_obs[i][0, :]
 
                 action[:] = policy(torch.tensor(policy_input))[0].detach().numpy()
                 action = np.clip(action, -cfg.normalization.clip_actions, cfg.normalization.clip_actions)
@@ -164,27 +181,31 @@ if __name__ == '__main__':
     import argparse
 
     parser = argparse.ArgumentParser(description='Deployment script.')
-    parser.add_argument('--load_model', type=str, default=f'{LEGGED_GYM_ROOT_DIR}/logs/go2_amp_ts/exported/policies/policy_amp_ts.pt',help='Run to load from.')
-    parser.add_argument('--terrain', action='store_true', help='terrain or plane')
+    parser.add_argument('--load_model', type=str, default=f'{LEGGED_GYM_ROOT_DIR}/logs/a2_cts/exported/policies/policy_cts.pt',help='Run to load from.')
+    parser.add_argument('--terrain', action='store_true', help='use stairs scene instead of flat')
     args = parser.parse_args()
 
-    class Sim2simCfg(Go2_AMP_Ts_Student_Cfg_Yu):
+    class Sim2simCfg(A2_Cts_Cfg_Yu):
         class sim_config:
-            # 平地用 scene.xml；楼梯场景可换 cross_stairs.xml（在 resources/robots/go2/go2/ 下）
-            mujoco_model_path = f'{LEGGED_GYM_ROOT_DIR}/resources/robots/go2/go2/scene.xml'
+            # A2 MJCF joint/actuator order = FL, RL, FR, RR (matches Isaac Gym URDF)
+            mujoco_model_path = (
+                f'{LEGGED_GYM_ROOT_DIR}/resources/robots/a2/scene_stairs.xml'
+                if args.terrain
+                else f'{LEGGED_GYM_ROOT_DIR}/resources/robots/a2/scene.xml'
+            )
             sim_duration = 120.0
             dt = 0.005
             decimation = 4
 
         class robot_config:
-            kps = np.array([20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20], dtype=np.double)
-            kds = np.array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], dtype=np.double)
-            tau_limit = 45 * np.ones(12, dtype=np.double)
-            default_dof_pos = np.array( [0.1, 0.8, -1.5,    # FL
-                                         -0.1, 0.8, -1.5,  # FR
-                                          0.1, 1.0, -1.5,  # RL
-                                         -0.1, 1.0, -1.5], dtype=np.double)  # RR
+            # PD in Isaac order；default 与训练 cfg 同源
+            kps = np.array([100, 100, 150, 100, 100, 150, 100, 100, 150, 100, 100, 150], dtype=np.double)
+            kds = np.array([4, 4, 6, 4, 4, 6, 4, 4, 6, 4, 4, 6], dtype=np.double)
+            tau_limit = np.array([120, 120, 180, 120, 120, 180, 120, 120, 180, 120, 120, 180], dtype=np.double)
+            default_dof_pos = default_dof_pos_from_cfg(A2_Cts_Cfg_Yu)
 
 
+    cfg = Sim2simCfg()
+    print("[a2 sim2sim] default_dof_pos (Isaac FL,FR,RL,RR):", cfg.robot_config.default_dof_pos)
     policy = torch.jit.load(args.load_model)
-    run_mujoco(policy, Sim2simCfg())
+    run_mujoco(policy, cfg)

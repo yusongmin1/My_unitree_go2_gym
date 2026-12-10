@@ -99,8 +99,9 @@ class HipAnglePlotter:
             return
         plt.close(self.fig)
 
-# 命令最大值：前进速度 1.5
-x_vel_max, y_vel_max, yaw_vel_max = 1.5, 1.0, 1.5
+# 命令最大值：前进 4.0；档位每档 +0.5 m/s
+x_vel_max, y_vel_max, yaw_vel_max = 4.0, 1.0, 1.5
+GO2_GEARS = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
 
 def quaternion_to_euler_array(quat):
     # Ensure quaternion is in the correct format [x, y, z, w]
@@ -162,13 +163,9 @@ def run_mujoco(policy, cfg):
         None
     """
     # 初始化手柄/键盘输入 + 箭头绘制工具（手柄优先，无手柄回退键盘）
-    # 爬楼梯版四档（按 vx 定义，vy/yaw 同比缩放；max_cmd=1.5/1.0/1.5）:
-    #   vx: 0.5 / 1.0 / 1.5 / 2.0
-    #   vy: 0.33 / 0.67 / 1.0 / 1.33
-    #   yaw: 0.5 / 1.0 / 1.5 / 2.0
-    # L2 降档 / R2 升档
+    # vx 最大 4 m/s，档位 0.5→4.0 每档 +0.5；LB/RB 降/升档
     vel_arrow = VelocityArrowViewer(max_cmd=(x_vel_max, y_vel_max, yaw_vel_max),
-                                    gears=[0.5, 1.0, 1.5, 2.0])
+                                    gears=GO2_GEARS)
     model = mujoco.MjModel.from_xml_path(cfg.sim_config.mujoco_model_path)
 
     model.opt.timestep = cfg.sim_config.dt
