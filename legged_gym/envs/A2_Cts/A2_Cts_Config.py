@@ -38,7 +38,7 @@ class A2_Cts_Cfg_Yu( LeggedRobotCfg ):
         # m20: [smooth, rough, stairs_up, stairs_down, obstacles, highplatform]
         terrain_proportions = [0.1, 0.15, 0.25, 0.25, 0.10, 0.15]
         terrain_names = ("smooth_slope", "rough_slope", "stairs_up", "stairs_down", "obstacles", "highplatform")
-        step_height_high = 1.0 # 高台最高高度 [m], difficulty 线性到该值
+        step_height_high = 0.85 # 高台最高高度 [m], difficulty 线性到该值
         add_roughness = True
         height = [0.01, 0.04]
         downsampled_scale = 0.2
@@ -109,7 +109,7 @@ class A2_Cts_Cfg_Yu( LeggedRobotCfg ):
         foot_name = "foot"
         foot_radius = 0.032
         penalize_contacts_on = ["thigh", "calf"]
-        terminate_after_contacts_on = ["base_link"]
+        terminate_after_contacts_on = []
         disable_gravity = False
         collapse_fixed_joints = True # merge bodies connected by fixed joints. Specific fixed joints can be kept by adding " <... dont_collapse="true">
         fix_base_link = False # fixe the base of the robot

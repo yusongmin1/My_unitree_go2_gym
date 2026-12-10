@@ -147,6 +147,8 @@ class A2_Cts_Robot(BaseTask):
         """ Check if environments need to be reset
         """
         self.reset_buf = torch.any(torch.norm(self.contact_forces[:, self.termination_contact_indices, :], dim=-1) > 1., dim=1)
+        # 重力投影 z>0 → 机体已翻转朝天，直接终止
+        self.reset_buf |= self.projected_gravity[:, 2] > 0
         self.time_out_buf = self.episode_length_buf > self.max_episode_length # no terminal reward for time-outs
         self.reset_buf |= self.time_out_buf
 
