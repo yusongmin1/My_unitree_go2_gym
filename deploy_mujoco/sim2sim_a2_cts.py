@@ -187,7 +187,7 @@ if __name__ == '__main__':
 
     class Sim2simCfg(A2_Cts_Cfg_Yu):
         class sim_config:
-            # A2 MJCF joint/actuator order = FL, RL, FR, RR (matches Isaac Gym URDF)
+            # 地图复用 go2/go2/scene.xml（resources/robots/a2/scene.xml）；--terrain 用 scene_stairs.xml
             mujoco_model_path = (
                 f'{LEGGED_GYM_ROOT_DIR}/resources/robots/a2/scene_stairs.xml'
                 if args.terrain

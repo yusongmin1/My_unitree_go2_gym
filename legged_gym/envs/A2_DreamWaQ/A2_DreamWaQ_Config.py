@@ -69,21 +69,21 @@ class A2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
         rot = [0.0, 0.0, 0.0, 1.0] # x,y,z,w [quat]
         lin_vel = [0.0, 0.0, 0.0]  # x,y,z [m/s]
         ang_vel = [0.0, 0.0, 0.0]  # x,y,z [rad/s]
-        default_joint_angles = { # = target angles [rad] when action = 0.0
+        default_joint_angles = { # = target angles [rad] when action = 0.0（与 Go2 相同）
             'FL_hip_joint': 0.1,   # [rad]
             'RL_hip_joint': 0.1,   # [rad]
             'FR_hip_joint': -0.1 ,  # [rad]
             'RR_hip_joint': -0.1,   # [rad]
 
-            'FL_thigh_joint': 0.9,
-            'RL_thigh_joint': 0.9,
-            'FR_thigh_joint': 0.9,
-            'RR_thigh_joint': 0.9,
+            'FL_thigh_joint': 0.8,     # [rad]
+            'RL_thigh_joint': 1.0,     # [rad]
+            'FR_thigh_joint': 0.8,     # [rad]
+            'RR_thigh_joint': 1.0,     # [rad]
 
-            'FL_calf_joint': -1.8,
-            'RL_calf_joint': -1.8,
-            'FR_calf_joint': -1.8,
-            'RR_calf_joint': -1.8,
+            'FL_calf_joint': -1.5,   # [rad]
+            'RL_calf_joint': -1.5,   # [rad]
+            'FR_calf_joint': -1.5,   # [rad]
+            'RR_calf_joint': -1.5,   # [rad]
         }
 
     class control( LeggedRobotCfg.control ):

@@ -313,11 +313,11 @@ if __name__ == '__main__':
 
     class Sim2simCfg(A2_DreamWaQ_Cfg_Yu):
         class sim_config:
-            # flat: scene.xml；--terrain: 综合地形；也可用 scene_stairs.xml
+            # 地图复用 go2/go2/scene.xml（resources/robots/a2/scene.xml）；--terrain 仍可用 scene_terrain.xml
             mujoco_model_path = (
                 f'{LEGGED_GYM_ROOT_DIR}/resources/robots/a2/scene_terrain.xml'
                 if args.terrain
-                else f'{LEGGED_GYM_ROOT_DIR}/resources/robots/a2/scene_terrain.xml'
+                else f'{LEGGED_GYM_ROOT_DIR}/resources/robots/a2/scene.xml'
             )
             sim_duration = 120.0
             dt = 0.005
