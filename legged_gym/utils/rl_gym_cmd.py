@@ -60,6 +60,12 @@ DEFAULT_TERRAIN_MAX_COMMAND_RANGES: Dict[str, Dict[str, Tuple[float, float]]] = 
         "lin_vel_y": (-1.0, 1.0),
         "ang_vel_yaw": (-1.5, 1.5),
     },
+    # 高台仅前向：vx≥0、vy=0；yaw 由 heading=0 闭环给出（见 highplatform cfg）
+    "highplatform": {
+        "lin_vel_x": (0.0, 1.0),
+        "lin_vel_y": (0.0, 0.0),
+        "ang_vel_yaw": (-1.5, 1.5),
+    },
 }
 
 # Stairs max |vx| grows with training iterations.
@@ -305,6 +311,12 @@ class RLGymCommandManager:
         self._flat_category = (
             self.terrain_names.index("flat") if "flat" in self.terrain_names else 0
         )
+        self._highplatform_category = (
+            self.terrain_names.index("highplatform")
+            if "highplatform" in self.terrain_names
+            else -1
+        )
+        self.highplatform_cfg = getattr(cfg_cmd, "highplatform", None)
         # Peak distance from env origin this episode (Isaac Lab style terrain curriculum)
         self.max_move_distance = torch.zeros(
             self.num_envs, dtype=torch.float, device=self.device
@@ -441,6 +453,60 @@ class RLGymCommandManager:
             torch.full((len(env_ids),), h_lo, device=self.device),
             torch.full((len(env_ids),), h_hi, device=self.device),
         )
+        # 高台固定 heading=0（正对坑壁 / 仅前向）
+        if self._highplatform_category >= 0 and self.highplatform_cfg is not None:
+            hp_mask = self.current_terrain_ids[env_ids] == self._highplatform_category
+            if hp_mask.any():
+                hp = self.highplatform_cfg
+                hh = list(getattr(hp, "heading", [0.0, 0.0]))
+                self.env.commands[env_ids[hp_mask], 3] = self._sample_uniform(
+                    torch.full((int(hp_mask.sum()),), float(hh[0]), device=self.device),
+                    torch.full((int(hp_mask.sum()),), float(hh[1]), device=self.device),
+                )
+
+    def _apply_highplatform_forward_only(self, env_ids: torch.Tensor) -> torch.Tensor:
+        """Force highplatform envs to forward-only cmds; return mask over ``env_ids``."""
+        if (
+            len(env_ids) == 0
+            or self._highplatform_category < 0
+            or self.highplatform_cfg is None
+        ):
+            return torch.zeros(len(env_ids), dtype=torch.bool, device=self.device)
+
+        hp_mask = self.current_terrain_ids[env_ids] == self._highplatform_category
+        hp_ids = env_ids[hp_mask]
+        if len(hp_ids) == 0:
+            return hp_mask
+
+        hp = self.highplatform_cfg
+        vx = list(getattr(hp, "lin_vel_x_pos", [0.0, 1.0]))
+        vy = list(getattr(hp, "lin_vel_y", [0.0, 0.0]))
+        hh = list(getattr(hp, "heading", [0.0, 0.0]))
+        n = len(hp_ids)
+        cmds = self.env.commands
+        cmds[hp_ids, 0] = self._sample_uniform(
+            torch.full((n,), float(vx[0]), device=self.device),
+            torch.full((n,), float(vx[1]), device=self.device),
+        )
+        cmds[hp_ids, 1] = self._sample_uniform(
+            torch.full((n,), float(vy[0]), device=self.device),
+            torch.full((n,), float(vy[1]), device=self.device),
+        )
+        cmds[hp_ids, 2] = 0.0
+        cmds[hp_ids, 3] = self._sample_uniform(
+            torch.full((n,), float(hh[0]), device=self.device),
+            torch.full((n,), float(hh[1]), device=self.device),
+        )
+        # tiny vx → 0（与 min_norm 一致，避免原地蹭）
+        tiny = cmds[hp_ids, 0].abs() < self.min_norm
+        if tiny.any():
+            # 高台不允许倒退/侧移；过小则抬到 min_norm 正向前
+            cmds[hp_ids[tiny], 0] = self.min_norm
+        self.heading_enabled[hp_ids] = True
+        self.is_stand_env[hp_ids] = False
+        self.is_spin_env[hp_ids] = False
+        self.last_is_limit_vel[hp_ids] = False
+        return hp_mask
 
     def _sample_uniform(self, lo: torch.Tensor, hi: torch.Tensor) -> torch.Tensor:
         return lo + torch.rand(lo.shape[0], device=self.device) * (hi - lo)
@@ -495,10 +561,17 @@ class RLGymCommandManager:
         cmds[env_ids, :2] *= (lin_norm > self.min_norm).unsqueeze(1)
 
         # Extreme / limit-velocity modes (skip heading terrains so stairs stay forward-ish)
+        # 高台禁止 limit/stand/spin，必须仅前向
+        hp_env_mask = (
+            (self.current_terrain_ids[env_ids] == self._highplatform_category)
+            if self._highplatform_category >= 0
+            else torch.zeros(len(env_ids), dtype=torch.bool, device=self.device)
+        )
+        special_block = heading_mask | hp_env_mask
         rand = torch.rand(len(env_ids), device=self.device)
         cursor = 0.0
         if self.limit_vel_prob > 0.0:
-            limit_mask = (rand >= cursor) & (rand < cursor + self.limit_vel_prob) & ~heading_mask
+            limit_mask = (rand >= cursor) & (rand < cursor + self.limit_vel_prob) & ~special_block
             limit_ids = env_ids[limit_mask]
             if len(limit_ids) > 0:
                 if getattr(self.env.cfg.commands, "limit_vel_invert_when_continuous", True):
@@ -519,7 +592,7 @@ class RLGymCommandManager:
 
         # Stand still
         if self.stand_prob > 0.0:
-            stand_mask = (rand >= cursor) & (rand < cursor + self.stand_prob) & ~heading_mask
+            stand_mask = (rand >= cursor) & (rand < cursor + self.stand_prob) & ~special_block
             stand_ids = env_ids[stand_mask]
             if len(stand_ids) > 0:
                 cmds[stand_ids] = 0.0
@@ -528,7 +601,7 @@ class RLGymCommandManager:
 
         # Spin in place
         if self.spin_prob > 0.0:
-            spin_mask = (rand >= cursor) & (rand < cursor + self.spin_prob) & ~heading_mask
+            spin_mask = (rand >= cursor) & (rand < cursor + self.spin_prob) & ~special_block
             spin_ids = env_ids[spin_mask]
             if len(spin_ids) > 0:
                 cmds[spin_ids, :2] = 0.0
@@ -547,7 +620,11 @@ class RLGymCommandManager:
                 if len(spin_ids) > 0:
                     self.is_spin_env[spin_ids] = True
 
+        # 高台覆盖：仅前向（vx∈[0,1], vy=0, heading=0），最后执行保证不被上面改乱
+        self._apply_highplatform_forward_only(env_ids)
+
         # Final hard clip to current terrain limits
+        ranges = self.env_ranges[env_ids]
         cmds[env_ids, 0] = torch.clamp(
             cmds[env_ids, 0], ranges[:, 0, 0], ranges[:, 0, 1]
         )
@@ -597,6 +674,24 @@ class RLGymCommandManager:
         left_heading = prev_heading & ~self.heading_enabled
         if left_heading.any():
             self.env.commands[left_heading, 3] = 0.0
+
+        # 刚进入高台：采样一次仅前向命令；已在高台上则只靠 ranges 夹紧 (vx≥0, vy=0)
+        if self._highplatform_category >= 0 and self.highplatform_cfg is not None:
+            on_hp = self.current_terrain_ids == self._highplatform_category
+            newly_hp = newly_heading & on_hp
+            if newly_hp.any():
+                self._apply_highplatform_forward_only(
+                    newly_hp.nonzero(as_tuple=False).flatten()
+                )
+            # 持续在高台：禁止侧移 / 倒退残留，heading 钉在 0
+            if on_hp.any():
+                cmds = self.env.commands
+                cmds[on_hp, 1] = 0.0
+                cmds[on_hp, 0] = torch.clamp(cmds[on_hp, 0], min=0.0)
+                cmds[on_hp, 3] = 0.0
+                self.heading_enabled[on_hp] = True
+                self.is_stand_env[on_hp] = False
+                self.is_spin_env[on_hp] = False
 
         self._clip_commands_to_env_ranges()
         self.apply_heading()

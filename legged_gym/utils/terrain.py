@@ -147,8 +147,10 @@ class Terrain:
         gap_size = 1. * difficulty
         pit_depth = 1. * difficulty
         depth = 0.6
+        terrain_names = tuple(getattr(self.cfg, "terrain_names", ()))
         terrain.idx = 0
-        # categories: [smooth_slope, rough_slope, stairs_down, stairs_up, obstacles, flat, ...]
+        # categories: [smooth_slope, rough_slope, stairs_*, stairs_*, obstacles, flat|highplatform, ...]
+        # 6 类且最后一类为 highplatform 时对齐 m20: 负台阶=上楼梯, 正台阶=下楼梯
         if choice < self.proportions[0]:
             if choice < self.proportions[0]/ 2:
                 slope *= -1
@@ -171,7 +173,11 @@ class Terrain:
             terrain_utils.discrete_obstacles_terrain(terrain, discrete_obstacles_height, rectangle_min_size, rectangle_max_size, num_rectangles, platform_size=3.)
             terrain.idx = 4
         elif len(self.proportions) == 6 and choice < self.proportions[5]:
-            # locomotion flat (6-type configs only; PIE keeps index 5 as parkour)
+            # 6 类末位: highplatform(m20 高台) 或 flat(Go2 平地); PIE 仍走下方 >5 分支
+            if len(terrain_names) > 5 and terrain_names[5] == "highplatform":
+                # difficulty=0→0m, difficulty≈1→step_height_high (A2=1.0)
+                step_height_high = float(getattr(self.cfg, "step_height_high", 1.0)) * difficulty
+                pit_terrain(terrain, depth=step_height_high, platform_size=4.)
             terrain.idx = 5
         # ---- extreme_gap parkour (replaces random / gap / pit) ----
         elif len(self.proportions) > 5 and choice < self.proportions[5]:
@@ -279,7 +285,8 @@ class Terrain:
         self.terrain_type[i, j] = idx
         # 跑酷类（gap/石阵/桥/栏/坡/上下楼梯）：出生点放在入口平台中央，而不是块中心（中心常是坑）
         # 对齐 MGDP gap_parkour：入口约在前进方向 1m 处、横向居中
-        parkour_ids = set(range(5, 14))  # 5~13
+        # 注意: 6 类高台(idx=5) 是 pit，出生在块中心坑底，不能当 parkour 入口处理
+        parkour_ids = set(range(5, 14)) if len(self.proportions) > 6 else set()
         if idx in parkour_ids:
             spawn_x_local = 1.0
             env_origin_x = i * self.env_length + spawn_x_local

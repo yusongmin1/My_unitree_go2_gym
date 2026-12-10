@@ -107,18 +107,6 @@ A2_GEARS = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
 # Isaac Gym dof / policy / actuator order: FL, FR, RL, RR
 # ISAAC_FROM_MJ[i] = mujoco qpos index of isaac dof i
 ISAAC_FROM_MJ = np.array([0, 1, 2, 6, 7, 8, 3, 4, 5, 9, 10, 11], dtype=np.int64)
-ISAAC_DOF_NAMES = [
-    "FL_hip_joint", "FL_thigh_joint", "FL_calf_joint",
-    "FR_hip_joint", "FR_thigh_joint", "FR_calf_joint",
-    "RL_hip_joint", "RL_thigh_joint", "RL_calf_joint",
-    "RR_hip_joint", "RR_thigh_joint", "RR_calf_joint",
-]
-
-
-def default_dof_pos_from_cfg(cfg) -> np.ndarray:
-    """Isaac-order default pose from ``cfg.init_state.default_joint_angles``."""
-    angles = cfg.init_state.default_joint_angles
-    return np.array([angles[n] for n in ISAAC_DOF_NAMES], dtype=np.double)
 
 def quaternion_to_euler_array(quat):
     # Ensure quaternion is in the correct format [x, y, z, w]
@@ -324,11 +312,14 @@ if __name__ == '__main__':
             decimation = 4
 
         class robot_config:
-            # PD in Isaac order FL,FR,RL,RR；default 与训练 cfg 同源，避免硬编码漂
+            # PD in Isaac order FL,FR,RL,RR；默认角与 Go2 sim2sim 相同
             kps = np.array([100, 100, 150, 100, 100, 150, 100, 100, 150, 100, 100, 150], dtype=np.double)
             kds = np.array([4, 4, 6, 4, 4, 6, 4, 4, 6, 4, 4, 6], dtype=np.double)
             tau_limit = np.array([120, 120, 180, 120, 120, 180, 120, 120, 180, 120, 120, 180], dtype=np.double)
-            default_dof_pos = default_dof_pos_from_cfg(A2_DreamWaQ_Cfg_Yu)
+            default_dof_pos = np.array([0.1, 0.8, -1.5,    # FL
+                                       -0.1, 0.8, -1.5,    # FR
+                                        0.1, 1.0, -1.5,    # RL
+                                       -0.1, 1.0, -1.5], dtype=np.double)  # RR
 
 
     cfg = Sim2simCfg()

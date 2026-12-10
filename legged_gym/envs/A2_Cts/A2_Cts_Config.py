@@ -30,14 +30,15 @@ class A2_Cts_Cfg_Yu( LeggedRobotCfg ):
         measured_points_y = [-0.5, -0.4, -0.3, -0.2, -0.1, 0., 0.1, 0.2, 0.3, 0.4, 0.5]
         selected = False# select a unique terrain type and pass all arguments
         terrain_kwargs = None # Dict of arguments for selected terrain
-        max_init_terrain_level = 5 # starting curriculum state
+        max_init_terrain_level = 20 # starting curriculum state (align m20)
         terrain_length = 8.
         terrain_width = 8.
-        num_rows= 10 # number of terrain rows (levels)
+        num_rows= 40 # number of terrain rows (levels), align m20
         num_cols = 20 # number of terrain cols (types)
-        # [smooth_slope, rough_slope, stairs_down, stairs_up, obstacles, flat]
-        terrain_proportions = [0.15, 0.15, 0.30, 0.25, 0.10, 0.05]
-        terrain_names = ("smooth_slope", "rough_slope", "stairs_down", "stairs_up", "obstacles", "flat")
+        # m20: [smooth, rough, stairs_up, stairs_down, obstacles, highplatform]
+        terrain_proportions = [0.1, 0.15, 0.25, 0.25, 0.10, 0.15]
+        terrain_names = ("smooth_slope", "rough_slope", "stairs_up", "stairs_down", "obstacles", "highplatform")
+        step_height_high = 1.0 # 高台最高高度 [m], difficulty 线性到该值
         add_roughness = True
         height = [0.01, 0.04]
         downsampled_scale = 0.2
@@ -52,12 +53,18 @@ class A2_Cts_Cfg_Yu( LeggedRobotCfg ):
         curriculum_threshold = 0.75
         num_commands = 4 # default: lin_vel_x, lin_vel_y, ang_vel_yaw, heading (in heading mode ang_vel_yaw is recomputed from heading error)
         resampling_time = 8. # time before command are changed[s]
-        heading_command = True # stairs only; other terrains sample yaw directly via rl_gym_cmd
-        heading_terrains = ("stairs_up", "stairs_down")
+        heading_command = True # stairs + highplatform; other terrains sample yaw directly via rl_gym_cmd
+        heading_terrains = ("stairs_up", "stairs_down", "highplatform")
         stand_prob = 0.05
         spin_prob = 0.05
         limit_vel_prob = 0.15
         min_norm = 0.2
+        # 高台仅前向采样（对齐 dreamwaq_80 m20）: vx≥0, vy=0, heading=0
+        class highplatform:
+            lin_vel_x_pos = [0.0, 1.0]
+            lin_vel_y = [0.0, 0.0]
+            heading = [0.0, 0.0]
+            ang_vel_yaw = [0.0, 0.0]
         class ranges:
             lin_vel_x = [-1.0, 1.0] # min max [m/s]
             lin_vel_y = [-0.6, 0.6] # min max [m/s]
