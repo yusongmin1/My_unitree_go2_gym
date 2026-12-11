@@ -28,7 +28,25 @@
 #
 # Copyright (c) 2021 ETH Zurich, Nikita Rudin
 
+import os
+import re
+
 import torch
+
+
+def checkpoint_iteration(path, loaded_iter=0):
+    """Resolve resume iteration from ``model_XXXX.pt`` filename and/or ckpt ``iter``.
+
+    Mid-training saves often wrote ``iter=0`` while the filename was correct
+    (e.g. ``model_5000.pt``). Prefer the larger of filename / ckpt values.
+    """
+    m = re.search(r"model_(\d+)\.pt$", os.path.basename(str(path)))
+    file_iter = int(m.group(1)) if m else None
+    ckpt_iter = int(loaded_iter or 0)
+    if file_iter is None:
+        return ckpt_iter
+    return max(file_iter, ckpt_iter)
+
 
 def split_and_pad_trajectories(tensor, dones):
     """ Splits trajectories at done indices. Then concatenates them and padds with zeros up to the length og the longest trajectory.

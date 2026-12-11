@@ -64,6 +64,10 @@ class A2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             lin_vel_y = [0.0, 0.0]
             heading = [0.0, 0.0]
             ang_vel_yaw = [0.0, 0.0]
+            max_heading_error = 0.5236  # 初始 30°；训练中由课程收紧
+            heading_error_curriculum = True
+            heading_error_schedule = [(0, 30.0), (7500, 25.0), (15000, 20.0)]
+            steps_per_learning_iteration = 24  # 对齐 runner.num_steps_per_env
         class ranges:
             lin_vel_x = [-1.0,1.0] # min max [m/s]
             lin_vel_y = [-1.0,1.0]   # min max [m/s]
@@ -181,11 +185,21 @@ class A2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             # feet_slip = -0.2
             feet_regulation = -0.05
             joint_power=-2e-5
+            # 非高台：对角步态偏差惩罚；高台：左右关节对称偏差惩罚（系数均为负）
+            diagonal_gait = -1.0
+            lr_symmetry = -0.1
+            # m20 git 历史三高台奖励（f57d545）
+            highplatform_height = 1.0  # 高台基座高度>阈值奖励(不上掉坑)
+            highplatform_front_force = 1.5  # 前脚上台+前脚垂直接触力达标
+            highplatform_front_wheel_height_diff = -2.0  # 左右前脚高度差>阈值惩罚
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
         base_height_target = 0.45
         max_contact_force = 500. # forces above this value are penalized
         clearance_height_target = -0.22
+        highplatform_height_threshold = 0.3  # [m]
+        highplatform_front_force_threshold = 120.0  # [N]
+        highplatform_front_wheel_height_diff_threshold = 0.25  # [m]
     class normalization:
         class obs_scales:
             lin_vel = 2.0

@@ -65,6 +65,10 @@ class A2_Cts_Cfg_Yu( LeggedRobotCfg ):
             lin_vel_y = [0.0, 0.0]
             heading = [0.0, 0.0]
             ang_vel_yaw = [0.0, 0.0]
+            max_heading_error = 0.5236  # 初始 30°；训练中由课程收紧
+            heading_error_curriculum = True
+            heading_error_schedule = [(0, 30.0), (7500, 25.0), (15000, 20.0)]
+            steps_per_learning_iteration = 24  # 对齐 runner.num_steps_per_env
         class ranges:
             lin_vel_x = [-1.0, 1.0] # min max [m/s]
             lin_vel_y = [-0.6, 0.6] # min max [m/s]
@@ -73,7 +77,7 @@ class A2_Cts_Cfg_Yu( LeggedRobotCfg ):
 
     class init_state( LeggedRobotCfg.init_state ):
         # unitree_rl_mjlab A2 keyframe
-        pos = [0.0, 0.0, 0.42] # x,y,z [m]
+        pos = [0.0, 0.0, 0.52] # x,y,z [m]
         rot = [0.0, 0.0, 0.0, 1.0] # x,y,z,w [quat]
         lin_vel = [0.0, 0.0, 0.0]  # x,y,z [m/s]
         ang_vel = [0.0, 0.0, 0.0]  # x,y,z [rad/s]
@@ -83,15 +87,15 @@ class A2_Cts_Cfg_Yu( LeggedRobotCfg ):
             'FR_hip_joint': -0.1 ,  # [rad]
             'RR_hip_joint': -0.1,   # [rad]
 
-            'FL_thigh_joint': 0.8,     # [rad]
-            'RL_thigh_joint': 1.0,     # [rad]
-            'FR_thigh_joint': 0.8,     # [rad]
-            'RR_thigh_joint': 1.0,     # [rad]
+            'FL_thigh_joint': 0.9,     # [rad]
+            'RL_thigh_joint': 0.9,     # [rad]
+            'FR_thigh_joint': 0.9,     # [rad]
+            'RR_thigh_joint': 0.9,     # [rad]
 
-            'FL_calf_joint': -1.5,   # [rad]
-            'RL_calf_joint': -1.5,   # [rad]
-            'FR_calf_joint': -1.5,   # [rad]
-            'RR_calf_joint': -1.5,   # [rad]
+            'FL_calf_joint': -1.8,   # [rad]
+            'RL_calf_joint': -1.8,   # [rad]
+            'FR_calf_joint': -1.8,   # [rad]
+            'RR_calf_joint': -1.8,   # [rad]
         }
 
     class control( LeggedRobotCfg.control ):
@@ -169,8 +173,8 @@ class A2_Cts_Cfg_Yu( LeggedRobotCfg ):
             tracking_ang_vel = 0.5
             lin_vel_z = -2.0
             ang_vel_xy = -0.05
-            orientation = -0.2
-            base_height=-1.0
+            # orientation = -0.2
+            base_height=-5.0
             torques = -1.0e-5
             dof_acc = -2.5e-7#-7
             # collision = -1.
@@ -185,11 +189,21 @@ class A2_Cts_Cfg_Yu( LeggedRobotCfg ):
             hip_pos=-0.1
             # feet_slip=-0.2
             # feet_y_distance = -10.0  # 前后腿左右脚 body-y 间距 < 5cm
+            # 非高台：对角步态偏差惩罚；高台：左右关节对称偏差惩罚（系数均为负）
+            diagonal_gait = -0.1
+            lr_symmetry = -0.1
+            # m20 git 历史三高台奖励（f57d545）
+            highplatform_height = 1.0  # 高台基座高度>阈值奖励(不上掉坑)
+            highplatform_front_force = 1.5  # 前脚上台+前脚垂直接触力达标
+            highplatform_front_wheel_height_diff = -2.0  # 左右前脚高度差>阈值惩罚
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
-        base_height_target = 0.45
+        base_height_target = 0.48
         max_contact_force = 500. # forces above this value are penalized
         clearance_height_target = -0.22
+        highplatform_height_threshold = 0.3  # [m]
+        highplatform_front_force_threshold = 120.0  # [N]
+        highplatform_front_wheel_height_diff_threshold = 0.25  # [m]
     class normalization:
         class obs_scales:
             lin_vel = 2.0

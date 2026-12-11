@@ -649,19 +649,15 @@ class PIERunner:
         )
 
     def load(self, path, load_optimizer=True):
+        from rsl_rl.utils.utils import checkpoint_iteration
+
         loaded = torch.load(path, map_location=self.device)
         self.alg.actor_critic.load_state_dict(loaded["model_state_dict"])
         if load_optimizer:
             self.alg.optimizer.load_state_dict(loaded["optimizer_state_dict"])
         # 文件名 model_XXXX.pt 优先；旧 ckpt 里 iter 字段可能一直是 0
-        import re
-
-        m = re.search(r"model_(\d+)\.pt$", os.path.basename(path))
-        file_iter = int(m.group(1)) if m else None
-        ckpt_iter = int(loaded.get("iter", 0) or 0)
-        self.current_learning_iteration = (
-            file_iter if file_iter is not None and file_iter >= ckpt_iter else ckpt_iter
-        )
+        self.current_learning_iteration = checkpoint_iteration(path, loaded.get("iter", 0))
+        print(f"[PIERunner] resume iteration = {self.current_learning_iteration}")
         return loaded.get("infos")
 
     def get_inference_policy(self, device=None):

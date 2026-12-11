@@ -134,12 +134,14 @@ class OnPolicyRunner:
             learn_time = stop - start
             if self.log_dir is not None:
                 self.log(locals())
+            # 每轮同步 iter，保证 mid-save 的 ckpt['iter'] 与 model_XXXX.pt 一致
+            self.current_learning_iteration = it
             if it % self.save_interval == 0:
                 self.save(os.path.join(self.log_dir, 'model_{}.pt'.format(it)))
                 # torch.jit.script(self.alg.actor_critic.actor).save(os.path.join(self.log_dir, 'model_jit_{}.pt'.format(it)))
             ep_infos.clear()
         
-        self.current_learning_iteration += num_learning_iterations
+        self.current_learning_iteration = tot_iter
         self.save(os.path.join(self.log_dir, 'model_{}.pt'.format(self.current_learning_iteration)))
 
     def log(self, locs, width=80, pad=35):
@@ -239,11 +241,14 @@ class OnPolicyRunner:
             }, path)
 
     def load(self, path, load_optimizer=True):
+        from rsl_rl.utils.utils import checkpoint_iteration
+
         loaded_dict = torch.load(path)
         self.alg.actor_critic.load_state_dict(loaded_dict['model_state_dict'])
         if load_optimizer:
             self.alg.optimizer.load_state_dict(loaded_dict['optimizer_state_dict'])
-        self.current_learning_iteration = loaded_dict['iter']
+        self.current_learning_iteration = checkpoint_iteration(path, loaded_dict.get('iter', 0))
+        print(f"[OnPolicyRunner] resume iteration = {self.current_learning_iteration}")
         return loaded_dict['infos']
 
     def get_inference_policy(self, device=None):

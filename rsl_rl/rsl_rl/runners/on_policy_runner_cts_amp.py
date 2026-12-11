@@ -272,12 +272,15 @@ class OnPolicyRunnerCTSAMP:
             }, path)
 
     def load(self, path, load_optimizer=True):
+        from rsl_rl.utils.utils import checkpoint_iteration
+
         loaded_dict = torch.load(path)
         self.alg.model.load_state_dict(loaded_dict['model_state_dict'])
         if load_optimizer:
             self.alg.optimizer1.load_state_dict(loaded_dict['optimizer1_state_dict'])
             self.alg.optimizer2.load_state_dict(loaded_dict['optimizer2_state_dict'])
-        self.current_learning_iteration = loaded_dict['iter']
+        self.current_learning_iteration = checkpoint_iteration(path, loaded_dict.get('iter', 0))
+        print(f"[OnPolicyRunnerCTSAMP] resume iteration = {self.current_learning_iteration}")
         self.alg.discriminator.load_state_dict(loaded_dict['discriminator_state_dict'])
         self.alg.amp_normalizer = loaded_dict['amp_normalizer']
         return loaded_dict['infos']

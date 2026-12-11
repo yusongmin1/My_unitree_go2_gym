@@ -191,10 +191,10 @@ if __name__ == '__main__':
             kps = np.array([100, 100, 150, 100, 100, 150, 100, 100, 150, 100, 100, 150], dtype=np.double)
             kds = np.array([4, 4, 6, 4, 4, 6, 4, 4, 6, 4, 4, 6], dtype=np.double)
             tau_limit = np.array([120, 120, 180, 120, 120, 180, 120, 120, 180, 120, 120, 180], dtype=np.double)
-            default_dof_pos = np.array([0.1, 0.8, -1.5,    # FL
-                                       -0.1, 0.8, -1.5,    # FR
-                                        0.1, 1.0, -1.5,    # RL
-                                       -0.1, 1.0, -1.5], dtype=np.double)  # RR
+            default_dof_pos = np.array([0.1, 0.9, -1.8,    # FL
+                                       -0.1, 0.9, -1.8,    # FR
+                                        0.1, 0.9, -1.8,    # RL
+                                       -0.1, 0.9, -1.8], dtype=np.double)  # RR
 
 
     cfg = Sim2simCfg()

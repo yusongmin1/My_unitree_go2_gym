@@ -232,12 +232,18 @@ class OnPolicyRunnerCTS:
             }, path)
 
     def load(self, path, load_optimizer=True):
+        from rsl_rl.utils.utils import checkpoint_iteration
+
         loaded_dict = torch.load(path)
         self.alg.model.load_state_dict(loaded_dict['model_state_dict'])
-        # if load_optimizer:
-        #     self.alg.optimizer1.load_state_dict(loaded_dict['optimizer1_state_dict'])
-        #     self.alg.optimizer2.load_state_dict(loaded_dict['optimizer2_state_dict'])
-        self.current_learning_iteration = loaded_dict['iter']
+        if load_optimizer:
+            try:
+                self.alg.optimizer1.load_state_dict(loaded_dict['optimizer1_state_dict'])
+                self.alg.optimizer2.load_state_dict(loaded_dict['optimizer2_state_dict'])
+            except Exception as e:
+                print(f"[OnPolicyRunnerCTS] skip optimizer load: {e}")
+        self.current_learning_iteration = checkpoint_iteration(path, loaded_dict.get('iter', 0))
+        print(f"[OnPolicyRunnerCTS] resume iteration = {self.current_learning_iteration}")
         return loaded_dict['infos']
 
     def get_inference_policy(self, device=None):

@@ -26,7 +26,16 @@ def train(args):
         if os.path.abspath(train_config_path) != os.path.abspath(robot_config_path):
             shutil.copy(train_config_path, log_dir)
 
-    ppo_runner.learn(num_learning_iterations=train_cfg.runner.max_iterations, init_at_random_ep_len=False)
+    # resume：从 checkpoint 轮数接着训到 max_iterations（绝对目标，而非再叠加一整段）
+    start_iter = int(getattr(ppo_runner, "current_learning_iteration", 0) or 0)
+    max_iters = int(train_cfg.runner.max_iterations)
+    remaining = max(0, max_iters - start_iter)
+    if start_iter > 0:
+        print(f"[resume] continue from iteration {start_iter} → target {max_iters} ({remaining} left)")
+    if remaining == 0:
+        print(f"[resume] already at/beyond max_iterations={max_iters}, skip learn()")
+        return
+    ppo_runner.learn(num_learning_iterations=remaining, init_at_random_ep_len=False)
 
 if __name__ == '__main__':
     args = get_args()

@@ -144,13 +144,49 @@ class A2_Cts_Robot(BaseTask):
         self.last_dof_vel[:] = self.dof_vel[:]
 
     def check_termination(self):
-        """ Check if environments need to be reset
+        """ Check if environments need to be reset（高台终止对齐 dreamwaq_80 m20）
         """
+        self._update_highplatform_heading_error_curriculum()
+
+        # 1) 终止接触力超限
         self.reset_buf = torch.any(torch.norm(self.contact_forces[:, self.termination_contact_indices, :], dim=-1) > 1., dim=1)
-        # 重力投影 z>0 → 机体已翻转朝天，直接终止
+        # 重力投影 z>0 → 机体已翻转朝天
         self.reset_buf |= self.projected_gravity[:, 2] > 0
+        # 2) 四足全部高于基座 → 完全翻倒
+        feet_z = self.rigid_body_states.view(self.num_envs, self.num_bodies, 13)[:, self.feet_indices, 2]
+        self.reset_buf |= torch.all(feet_z > self.root_states[:, 2].unsqueeze(1), dim=1)
+        # 3) 高台 heading 误差超阈值
+        if self.cfg.terrain.mesh_type in ["heightfield", "trimesh"]:
+            is_hp = self._highplatform_mask()
+            forward = quat_apply(self.base_quat, self.forward_vec)
+            heading = torch.atan2(forward[:, 1], forward[:, 0])
+            heading_err = torch.abs(wrap_to_pi(self.commands[:, 3] - heading))
+            max_err = getattr(self.cfg.commands.highplatform, "max_heading_error", 0.5236)
+            self.reset_buf |= (heading_err > max_err) & is_hp
+        # 4) 超时
         self.time_out_buf = self.episode_length_buf > self.max_episode_length # no terminal reward for time-outs
         self.reset_buf |= self.time_out_buf
+
+    def _update_highplatform_heading_error_curriculum(self):
+        """按 learning iteration 收紧高台偏航终止角: 0→30°, 7500→25°, 15000→20°."""
+        hp = getattr(self.cfg.commands, "highplatform", None)
+        if hp is None or not getattr(hp, "heading_error_curriculum", False):
+            return
+        schedule = getattr(hp, "heading_error_schedule", None)
+        if not schedule:
+            return
+        steps_per_iter = int(getattr(hp, "steps_per_learning_iteration", 24))
+        learning_iter = self.common_step_counter // max(steps_per_iter, 1)
+        deg = schedule[0][1]
+        for it_thr, deg_thr in schedule:
+            if learning_iter >= it_thr:
+                deg = deg_thr
+            else:
+                break
+        new_err = float(np.deg2rad(deg))
+        if abs(new_err - hp.max_heading_error) > 1e-6:
+            hp.max_heading_error = new_err
+            print(f"[highplatform] iter≈{learning_iter}: max_heading_error → {deg:.1f}° ({new_err:.4f} rad)")
 
     def reset_idx(self, env_ids):
         """ Reset some environments.
@@ -800,6 +836,20 @@ class A2_Cts_Robot(BaseTask):
         for i in range(len(feet_names)):
             self.feet_indices[i] = self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], feet_names[i])
 
+        # 前/后足索引（高台奖励，对齐 m20 front/rear feet）
+        front_feet = [n for n in ("FL_foot", "FR_foot") if n in feet_names]
+        rear_feet = [n for n in ("RL_foot", "RR_foot") if n in feet_names]
+        if not front_feet:
+            front_feet = [n for n in feet_names if n.startswith("FL") or n.startswith("FR")]
+        if not rear_feet:
+            rear_feet = [n for n in feet_names if n.startswith("RL") or n.startswith("RR")]
+        self.front_feet_indices = torch.zeros(len(front_feet), dtype=torch.long, device=self.device, requires_grad=False)
+        self.rear_feet_indices = torch.zeros(len(rear_feet), dtype=torch.long, device=self.device, requires_grad=False)
+        for i, name in enumerate(front_feet):
+            self.front_feet_indices[i] = self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], name)
+        for i, name in enumerate(rear_feet):
+            self.rear_feet_indices[i] = self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], name)
+
         self.penalised_contact_indices = torch.zeros(len(penalized_contact_names), dtype=torch.long, device=self.device, requires_grad=False)
         for i in range(len(penalized_contact_names)):
             self.penalised_contact_indices[i] = self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], penalized_contact_names[i])
@@ -1147,3 +1197,82 @@ class A2_Cts_Robot(BaseTask):
         foot_vel_xy = torch.norm(self.feet_vel[:, :, :2], dim=-1)
         rew = torch.sum(foot_vel_xy * contact.float(), dim=1)
         return rew #* self.is_spin_env.float()
+
+    def _highplatform_mask(self):
+        """True on highplatform cells (from rl_gym_cmd position lookup)."""
+        cmd = getattr(self, "rl_gym_cmd", None)
+        if cmd is None or getattr(cmd, "_highplatform_category", -1) < 0:
+            return torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        return cmd.current_terrain_ids == cmd._highplatform_category
+
+    def _feet_contact_fl_fr_rl_rr(self):
+        """Foot contact flags in FL, FR, RL, RR order (A2 URDF body order may differ)."""
+        if not hasattr(self, "_feet_idx_flfrrlrr"):
+            names = ("FL_foot", "FR_foot", "RL_foot", "RR_foot")
+            idxs = [
+                self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], n)
+                for n in names
+            ]
+            self._feet_idx_flfrrlrr = torch.tensor(idxs, dtype=torch.long, device=self.device)
+        return self.contact_forces[:, self._feet_idx_flfrrlrr, 2] > 1.
+
+    def _reward_diagonal_gait(self):
+        """非高台：惩罚偏离对角步态（FL-RR / FR-RL 同相且两对角异相）。系数应为负。"""
+        contact = self._feet_contact_fl_fr_rl_rr().float()
+        mismatch = (
+            torch.abs(contact[:, 0] - contact[:, 3])
+            + torch.abs(contact[:, 1] - contact[:, 2])
+            + (1.0 - torch.abs(contact[:, 0] - contact[:, 1]))
+        )
+        non_hp = (~self._highplatform_mask()).float()
+        moving = (torch.norm(self.commands[:, :2], dim=1) > 0.1).float()
+        return mismatch * non_hp * moving
+
+    def _reward_lr_symmetry(self):
+        """高台：惩罚左右关节不对称（hip 反号，thigh/calf 同号）。系数应为负。"""
+        d = self.dof_pos
+        front = (
+            torch.square(d[:, 0] + d[:, 3])
+            + torch.square(d[:, 1] - d[:, 4])
+            + torch.square(d[:, 2] - d[:, 5])
+        )
+        rear = (
+            torch.square(d[:, 6] + d[:, 9])
+            + torch.square(d[:, 7] - d[:, 10])
+            + torch.square(d[:, 8] - d[:, 11])
+        )
+        return (front + rear) * self._highplatform_mask().float()
+
+    def _reward_highplatform_height(self):
+        """高台上基座世界系高度超过阈值时给奖励(鼓励不上掉坑)。m20 git f57d545"""
+        if self.cfg.terrain.mesh_type not in ["heightfield", "trimesh"]:
+            return torch.zeros(self.num_envs, device=self.device)
+        is_hp = self._highplatform_mask()
+        above = self.root_states[:, 2] > self.cfg.rewards.highplatform_height_threshold
+        return above.float() * is_hp.float()
+
+    def _reward_highplatform_front_force(self):
+        """高台上: 前脚高于z=0、后脚低于z=0、且前脚垂直接触力均超阈值 -> 奖励。m20 git f57d545"""
+        if self.cfg.terrain.mesh_type not in ["heightfield", "trimesh"]:
+            return torch.zeros(self.num_envs, device=self.device)
+        is_hp = self._highplatform_mask()
+        rb = self.rigid_body_states.view(self.num_envs, self.num_bodies, 13)
+        front_z = rb[:, self.front_feet_indices, 2]
+        rear_z = rb[:, self.rear_feet_indices, 2]
+        pose_ok = torch.all(front_z > 0., dim=1) & torch.all(rear_z < 0., dim=1)
+        front_fz = self.contact_forces[:, self.front_feet_indices, 2]
+        force_ok = torch.all(front_fz > self.cfg.rewards.highplatform_front_force_threshold, dim=1)
+        return (pose_ok & force_ok & is_hp).float()
+
+    def _reward_highplatform_front_wheel_height_diff(self):
+        """高台上惩罚左右前脚世界系高度差超过阈值(默认0.25m)。m20 git f57d545"""
+        if self.cfg.terrain.mesh_type not in ["heightfield", "trimesh"]:
+            return torch.zeros(self.num_envs, device=self.device)
+        is_hp = self._highplatform_mask()
+        rb = self.rigid_body_states.view(self.num_envs, self.num_bodies, 13)
+        front_z = rb[:, self.front_feet_indices, 2]
+        height_diff = torch.abs(front_z[:, 0] - front_z[:, 1])
+        excess = torch.clamp(
+            height_diff - self.cfg.rewards.highplatform_front_wheel_height_diff_threshold, min=0.
+        )
+        return excess * is_hp.float()

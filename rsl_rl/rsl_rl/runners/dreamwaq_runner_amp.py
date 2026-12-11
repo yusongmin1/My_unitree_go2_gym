@@ -194,11 +194,13 @@ class DreamWaQRunner_AMP:
             learn_time = stop - start
             if self.log_dir is not None:
                 self.log(locals())
+            # 每轮同步 iter，保证 mid-save 的 ckpt['iter'] 与 model_XXXX.pt 一致
+            self.current_learning_iteration = it
             if it % self.save_interval == 0:
                 self.save(os.path.join(self.log_dir, "model_{}.pt".format(it)))
             ep_infos.clear()
 
-        self.current_learning_iteration += num_learning_iterations
+        self.current_learning_iteration = tot_iter
         self.save(os.path.join(self.log_dir, "model_{}.pt".format(self.current_learning_iteration)))
 
     def log(self, locs, width=80, pad=35):
@@ -324,6 +326,8 @@ class DreamWaQRunner_AMP:
         )
 
     def load(self, path, load_optimizer=True):
+        from rsl_rl.utils.utils import checkpoint_iteration
+
         loaded_dict = torch.load(path, map_location=self.device)
         self.alg.actor_critic.load_state_dict(loaded_dict["model_state_dict"], strict=False)
         if load_optimizer and "optimizer_state_dict" in loaded_dict:
@@ -331,7 +335,8 @@ class DreamWaQRunner_AMP:
                 self.alg.optimizer.load_state_dict(loaded_dict["optimizer_state_dict"])
             except (ValueError, KeyError) as e:
                 print(f"[DreamWaQRunner_AMP] skip optimizer load (architecture changed): {e}")
-        self.current_learning_iteration = loaded_dict.get("iter", 0)
+        self.current_learning_iteration = checkpoint_iteration(path, loaded_dict.get("iter", 0))
+        print(f"[DreamWaQRunner_AMP] resume iteration = {self.current_learning_iteration}")
         self.alg.discriminator.load_state_dict(loaded_dict["discriminator_state_dict"])
         self.alg.amp_normalizer = loaded_dict["amp_normalizer"]
         return loaded_dict.get("infos")
