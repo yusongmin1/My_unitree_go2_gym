@@ -33,21 +33,23 @@ class SwitchCommand(CommandTerm):
         self.site_ids = env.scene["robot"].find_sites(LEGS, preserve_order=True)[0]
         # Nominal loaded PD targets, interpolated through push-off and catch.
         # Rows run from front support through all fours to rear support.
-        def pose(f, r):
-            return [v for pair in (f, r) for sign in (1, -1)
-                    for v in (sign * pair[0], pair[1], pair[2])]
-        free = (0., 1.15, -2.15)
-        quad = (-.055, .83, -1.54)
+        # Sagittal push-off points re-optimized with zero hip abduction.
+        # Leave small lateral corrections to the joint residual policy.
+        def pose(front, rear):
+            return [0., *front] * 2 + [0., *rear] * 2
+
+        free = (1.15, -2.15)
+        quad = (.83, -1.54)
         self.table = torch.tensor([
-            pose((-.19, -.505, -1.38), free),
-            pose((-.134, .010, -1.537), (.045, 1.117, -1.842)),
-            pose((-.139, .339, -1.559), (.027, .040, -1.039)),
-            pose((-.080, .864, -1.735), (-.049, .874, -.850)),
+            pose((-.505, -1.38), free),
+            pose((.00333, -1.50553), (1.15080, -1.93365)),
+            pose((.32039, -1.54674), (-.04369, -.91241)),
+            pose((.84222, -1.69829), (.89195, -.86283)),
             pose(quad, quad),
-            pose((-.108, .807, -1.076), (-.125, .591, -1.726)),
-            pose((.036, .270, -.872), (-.148, 1.354, -1.251)),
-            pose((.004, 1.373, -1.572), (-.169, 1.477, -1.392)),
-            pose(free, (-.19, 2.09, -1.33)),
+            pose((.84888, -1.04089), (.49843, -1.58866)),
+            pose((.18795, -.85036), (1.33270, -1.19047)),
+            pose((1.50255, -1.59214), (1.49628, -1.35007)),
+            pose(free, (2.09, -1.33)),
         ], device=self.device)
 
     @property

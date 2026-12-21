@@ -5,9 +5,9 @@ import unittest
 import mujoco
 import torch
 from mjlab.tasks.registry import load_env_cfg
-from go2_stand import TASK, LEGS
+from go2_stand import TASK, LEGS, ACTOR_DIM, EXPERIMENT
 from go2_stand.robot import spec
-from go2_stand.objectives import twist, gravity_error
+from go2_stand.objectives import twist, gravity_error, hip_deviation, contacts
 
 
 class TestSwitch(unittest.TestCase):
@@ -21,6 +21,57 @@ class TestSwitch(unittest.TestCase):
         self.ids = torch.arange(8)
         self.term.reset(self.ids)
         self.term.compute(0., self.ids)
+
+    def test_actor_contract(self):
+        from mjlab.tasks.registry import load_rl_cfg
+        for play in (False, True):
+            groups = load_env_cfg(TASK, play=play).observations
+            actor, critic = groups["actor"].terms, groups["critic"].terms
+            self.assertEqual(tuple(actor), ("cmd", "gyro", "gravity", "joint_pos",
+                                             "joint_vel", "last_action"))
+            self.assertEqual(actor["gyro"].params["sensor_name"], "robot/imu_ang_vel")
+            self.assertEqual(ACTOR_DIM, 9 + 3 + 3 + 12 + 12 + 12)
+            self.assertIs(critic["velocity"].func, twist)
+            self.assertIs(critic["contact"].func, contacts)
+            self.assertEqual(set(critic) - set(actor), {"velocity", "contact", "clearance"})
+        self.assertEqual(load_rl_cfg(TASK).obs_groups["actor"], ("actor",))
+        self.assertEqual(load_rl_cfg(TASK).experiment_name, EXPERIMENT)
+
+    def test_native_actor_isolation(self):
+        import numpy as np
+        from sim2sim import NativeGo2
+        from unittest.mock import patch
+        # Construct a real native scene without depending on a training run.
+        with patch("sim2sim.load_policy", return_value=(None, 3., None)):
+            sim = NativeGo2()
+        sim.term.set_command(1, .12, .15, -.4)
+        d = sim.data
+        d.sensordata[sim.gyro:sim.gyro+3] = [.3, -.2, .5]
+        before = sim.observe()
+        self.assertEqual(before.shape, (ACTOR_DIM,))
+        np.testing.assert_allclose(before[:3], [.12, .15, -.4])
+        np.testing.assert_allclose(before[9:12], [.3, -.2, .5])
+        # Change only simulator truth while holding the IMU sample fixed.
+        d.qvel[:6] = [1., -1., .5, 1., -1., 2.]
+        d.sensordata[sim.feet] = 1. - d.sensordata[sim.feet]
+        np.testing.assert_array_equal(before, sim.observe())
+        np.testing.assert_allclose(sim.twist(), [1., -1., 2.])
+
+    def test_neutral_hips(self):
+        self.assertTrue((self.term.table[:, ::3] == 0.).all())
+        cfg = self.cfg.actions["residual"]
+        self.assertLess(cfg.scale[".*hip_joint"] * 3., math.radians(10.))
+        q = torch.zeros(4, 12)
+        q[0, 1::3] = 1.
+        q[1, ::3] = math.radians(3.)
+        q[2, ::3] = math.radians(-3.)
+        q[3, ::3] = math.radians(12.)
+        self.env.scene["robot"].data = SimpleNamespace(joint_pos=q)
+        cost = hip_deviation(self.env)
+        self.assertEqual(cost[0], 0.)
+        self.assertEqual(cost[1], cost[2])
+        self.assertGreater(cost[3], 16. * cost[1])
+        self.assertLess(self.cfg.rewards["hip_neutral"].weight, 0.)
 
     def test_model(self):
         model = spec().compile()

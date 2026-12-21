@@ -6,6 +6,7 @@ from mjlab.scene import SceneCfg
 from mjlab.sim import SimulationCfg, MujocoCfg
 from mjlab.terrains import TerrainEntityCfg
 from mjlab.viewer import ViewerConfig
+from . import EXPERIMENT
 from .robot import robot, sensors
 
 
@@ -34,21 +35,25 @@ def make_env(play=False):
                                      ramp_steps=0 if play else 48000)}
     cfg.actions = {"residual": ResidualActionCfg(
         entity_name="robot", actuator_names=(".*",), use_default_offset=False,
-        scale={".*hip_joint": .21, ".*thigh_joint": .38, ".*calf_joint": .35})}
+        scale={".*hip_joint": .055, ".*thigh_joint": .38, ".*calf_joint": .35})}
     actor = {
         "cmd": Obs(func=mdp.generated_commands, params={"command_name": "cmd"}),
-        "velocity": Obs(func=obj.twist),
-        "gyro": Obs(func=mdp.base_ang_vel),
+        "gyro": Obs(func=mdp.builtin_sensor, params={"sensor_name": "robot/imu_ang_vel"}),
         "gravity": Obs(func=mdp.projected_gravity),
         "joint_pos": Obs(func=mdp.joint_pos_rel),
         "joint_vel": Obs(func=mdp.joint_vel_rel, scale=.05),
         "last_action": Obs(func=mdp.last_action),
+    }
+    # Only the critic receives world-derived velocities and contact state.
+    critic = {
+        **actor,
+        "velocity": Obs(func=obj.twist),
         "contact": Obs(func=obj.contacts),
+        "clearance": Obs(func=obj.clearance),
     }
     cfg.observations = {
         "actor": ObservationGroupCfg(terms=actor, concatenate_terms=True),
-        "critic": ObservationGroupCfg(terms={**actor, "clearance": Obs(func=obj.clearance)},
-                                      concatenate_terms=True),
+        "critic": ObservationGroupCfg(terms=critic, concatenate_terms=True),
     }
     cfg.terminations = {"time": End(func=mdp.time_out, time_out=True),
                         "fall": End(func=obj.fallen)}
@@ -64,6 +69,7 @@ def make_env(play=False):
         "action_rate": Reward(func=mdp.action_rate_l2, weight=-.025),
         "torque": Reward(func=mdp.joint_torques_l2, weight=-.00012),
         "speed": Reward(func=mdp.joint_vel_l2, weight=-.0006),
+        "hip_neutral": Reward(func=obj.hip_deviation, weight=-20.),
         "limits": Reward(func=mdp.joint_pos_limits, weight=-2.),
         "fall": Reward(func=mdp.is_terminated, weight=-35.),
     }
@@ -72,6 +78,8 @@ def make_env(play=False):
             func=obj.achieved, params={"rear": pair == "rear"}, reduce="sum")
         for pair in ("rear", "front")
     }
+    cfg.metrics["hip_abs_deg"] = MetricsTermCfg(func=obj.hip_abs_deg)
+    cfg.metrics["hip_peak_deg"] = MetricsTermCfg(func=obj.hip_peak_deg, reduce="max")
     if play:
         cfg.scene.num_envs = 1
     return cfg
@@ -89,6 +97,6 @@ def make_runner():
             entropy_coef=.004, num_learning_epochs=5, num_mini_batches=4,
             learning_rate=.0008, schedule="adaptive", gamma=.99, lam=.95,
             desired_kl=.01, max_grad_norm=1.),
-        experiment_name="go2_stand", logger="tensorboard", upload_model=False,
+        experiment_name=EXPERIMENT, logger="tensorboard", upload_model=False,
         clip_actions=3., save_interval=50, num_steps_per_env=24, max_iterations=10000,
     )

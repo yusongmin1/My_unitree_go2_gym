@@ -15,11 +15,11 @@ tail -f logs/train.log
 在另一个终端中可按需执行下列命令。
 
 ```bash
-.venv/bin/python test_task.py -v
+.venv/bin/python -m unittest -v test_task test_controls
 .venv/bin/python evaluate.py
-.venv/bin/python evaluate.py --video preview.mp4
+.venv/bin/python evaluate.py --video preview_proprio.mp4
 .venv/bin/python play.py
-.venv/bin/python -m tensorboard.main --logdir logs/rsl_rl/go2_stand --host 127.0.0.1
+.venv/bin/python -m tensorboard.main --logdir logs/rsl_rl/go2_stand_proprio --host 127.0.0.1
 ```
 
 `play.py` 默认加载最近保存的模型。按终端输出打开 Viser，在 Commands → Go2 command → Support 中选 Quadruped、Rear legs 或 Front legs，拖动三个速度滑块。手动模式下按 March in place 将三个速度清零。Auto 恢复自动采样。可通过 `--checkpoint 路径` 指定模型，评估脚本同样支持这个参数。每次跌倒仍从四足复位。
@@ -28,24 +28,36 @@ tail -f logs/train.log
 
 ```bash
 ./train.sh
-./train.sh --agent.resume True --agent.load-run 2026-12-21_10-56-40
+./train.sh --agent.resume True --agent.load-run 2026-12-21_12-03-23
 ```
 
-默认使用 GPU 0、2048 个环境、每轮 24 步和 10000 轮 PPO，每 50 轮保存一次。续训时 `--agent.max-iterations` 表示追加轮数。每次训练会在 `logs/rsl_rl/go2_stand/` 下新建目录，保存 `params/`、TensorBoard 事件和 `model_*.pt`。本次启动日志为 `logs/train.log`，进程号记录在 `logs/train.pid`。旧目录 `2026-12-21_10-52-53` 是第一版试验，起身轨迹不同，保留作对照。当前版本从 `2026-12-21_10-56-40` 开始。
+默认使用 GPU 0、2048 个环境、每轮 24 步和 10000 轮 PPO，每 50 轮保存一次。续训时 `--agent.max-iterations` 表示追加轮数。每次训练会在 `logs/rsl_rl/go2_stand_proprio/` 下新建目录，保存 `params/`、TensorBoard 事件和 `model_*.pt`。本次启动日志为 `logs/train.log`，进程号记录在 `logs/train.pid`。旧版 58 维检查点保存在 `logs/rsl_rl/go2_stand/`。新训练、评估、回放和 Sim2Sim 使用 `go2_stand_proprio` 下的 51 维模型。显式传入旧模型会报维度不兼容。
 
 ## 指令与策略
 
-Actor 输入 58 维，其中前 9 维为 `cmd`。Critic 另有 4 维足底离地高度。足端顺序为 FL、FR、RL、RR。
+Actor 输入 51 维，其中前 9 维为 `cmd`。下表从 0 开始编号。四条腿顺序为 FL、FR、RL、RR，各腿的关节顺序为 hip、thigh、calf。
 
 | 索引 | 含义 |
 |---|---|
-| 0–2 | 水平朝向坐标系下的 vx、vy（m/s）和绕世界竖直轴的角速度（rad/s） |
+| 0–2 | 目标 vx、vy（m/s）和目标偏航角速度（rad/s） |
 | 3–5 | 模式独热编码，依次对应四足、后腿支撑、前腿支撑 |
 | 6 | 连续过渡量，四足为 0，后腿为 +1，前腿为 −1 |
 | 7–8 | 1.8 Hz 步态相位的正弦和余弦 |
-| 9–17 | 实测水平速度与偏航角速度、机身角速度、重力方向 |
-| 18–41 | 相对关节位置和乘以 0.05 的相对关节速度 |
-| 42–57 | 上一步 12 维动作和 4 个足端接触标志 |
+| 9–11 | 机身坐标系下的 IMU 三轴陀螺仪原始读数 |
+| 12–14 | 机身坐标系下的重力方向 |
+| 15–26 | 12 个关节相对初始姿态的角度 |
+| 27–38 | 12 个关节速度乘以 0.05 |
+| 39–50 | 上一步的 12 维动作 |
+
+Critic 共 62 维，在这 51 维之后追加 3 维实际平面速度与世界竖直轴角速度、4 维足端接触状态、4 维足底离地高度。训练奖励、仿真评估和界面可以读取这些真实量。Actor 和 Sim2Sim 策略输入均不读取这些量。实机需提供与仿真同坐标系的 IMU 读数和重力方向估计。
+
+### 髋关节
+
+四条腿的 hip 参考角在全部模式和切换轨迹中均为 0°。大腿和小腿的起身中间点已按新的 hip 参考角重新优化。每个 hip 的残差动作乘以 0.055 rad，动作限幅为 ±3，因此 PD 目标角最大约 ±9.45°。负载和动态响应会让实际关节角偏离目标。奖励按实际关节角的平方惩罚，超过 6° 的部分额外惩罚，保留横向平衡能力。
+
+训练日志中的 `hip_abs_deg` 为四个 hip 实际绝对角的回合平均值，`hip_peak_deg` 记录回合内最大绝对角。评估与 Sim2Sim 则按指令选择参与踏步的腿，输出各阶段最后 1.5 秒的平均绝对角与第 95 百分位，单位为度。
+
+### 手动指令
 
 在已构建的 mjlab 环境中可按下列方式发送指令。每次调用后重新读取观测并运行控制循环，在下一次切换时再发送新指令。手动指令保持到下一条指令或回合复位。
 
@@ -78,9 +90,9 @@ obs = env.get_observations()
 
 ## 视频
 
-评估时加上 `--video preview.mp4` 可录制第一个零速回合。前 2 秒为四足，2–6 秒为后腿支撑指令，6–10 秒为前腿支撑指令，10–14 秒切回四足。若回合提前终止，视频也会停止。视频展示一个样本，批量指标请查看评估输出。
+评估时加上 `--video preview_proprio.mp4` 可录制第一个零速回合。前 2 秒为四足，2–6 秒为后腿支撑指令，6–10 秒为前腿支撑指令，10–14 秒切回四足。若回合提前终止，视频也会停止。视频展示一个样本，批量指标请查看评估输出。
 
-随项目保存的 `preview.mp4` 来自本次训练第 300 轮，结果见 `logs/eval_300.log`。在两个切换顺序下，零速组共 32/32 回合未跌倒，运动组共 31/32 回合未跌倒。零速时两种双足阶段均通过抬脚次数检查，切回四足阶段为 31/32。运动组的四足步高仍未达到该检查要求，双足时也有速度误差。这些数据只适用于该检查点、该平地模型和测试的两组指令。
+旧版 `preview.mp4` 是 58 维策略的历史样本。新版的演示视频使用 `preview_proprio.mp4` 文件名。
 
 ## 原生 MuJoCo Sim2Sim 与手柄
 
@@ -111,7 +123,7 @@ cd "/home/zju/Documents/ChatGPT/New project/go2_stand"
 # 连续打印轴值和标准按键编号，Ctrl+C 退出
 ./sim2sim.sh --check-pad
 # 固定某个训练模型
-./sim2sim.sh --checkpoint logs/rsl_rl/go2_stand/2026-12-21_10-56-40/model_4000.pt
+./sim2sim.sh --checkpoint logs/rsl_rl/go2_stand_proprio/2026-12-21_12-03-23/model_300.pt
 # 无窗口复测零速和运动时两种方向的连续切换
 ./sim2sim.sh --headless
 # 仅测试渲染和手柄连接，20 帧后退出
@@ -119,3 +131,12 @@ cd "/home/zju/Documents/ChatGPT/New project/go2_stand"
 ```
 
 `--check-pad` 显示的前四个轴为左 X、左 Y、右 X、右 Y，标准按钮编号 0、1、2、3、7 分别为 A、B、X、Y、Start。没有可识别手柄时可用键盘。非标准布局可传入 `--mapping /path/to/gamecontrollerdb.txt` 加载 GLFW 兼容映射。此脚本只控制仿真，不连接真实机器人。
+
+## TODO
+
+- [ ] 随机化信息与obs噪声
+- [ ] 转子惯量
+- [ ] 离地的双脚未进行约束
+- [ ] 基座一晃一晃的
+- [ ] 推扰
+- [ ] 粗糙与斜坡地形

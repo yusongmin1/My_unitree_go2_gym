@@ -6,18 +6,14 @@ import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
-from go2_stand import TASK
+from go2_stand import TASK, ACTOR_DIM
+from go2_stand.checkpoints import resolve_checkpoint
 from go2_stand import objectives as obj
-
-
-def latest():
-    runs = Path(__file__).resolve().parent / "logs/rsl_rl/go2_stand"
-    return max(runs.glob("*/model_*.pt"), key=lambda path: path.stat().st_mtime_ns)
 
 
 @torch.inference_mode()
 def evaluate(args):
-    ckpt = args.checkpoint or latest()
+    ckpt, _ = resolve_checkpoint(args.checkpoint)
     cfg, rl = load_env_cfg(TASK, play=True), load_rl_cfg(TASK)
     n = args.trials
     cfg.scene.num_envs = n * 4
@@ -49,7 +45,10 @@ def evaluate(args):
         for i, (order, velocity) in enumerate(groups):
             t.set_command(order[stage], *velocity, env_ids=slice(i*n, (i+1)*n))
         obs = env.get_observations()
+        assert obs["actor"].shape[-1] == ACTOR_DIM
         torch.testing.assert_close(obs["actor"][:, :9], t.command)
+        torch.testing.assert_close(obs["actor"], obs["critic"][:, :ACTOR_DIM])
+        hips = []
         records = []
         raised_since_contact = torch.zeros(4*n, 4, device=args.device, dtype=torch.bool)
         landings = torch.zeros_like(raised_since_contact, dtype=torch.int32)
@@ -66,6 +65,7 @@ def evaluate(args):
             # Use the last 1.5 s of each command to exclude the transition.
             if k < round((duration-1.5)/sim.step_dt):
                 continue
+            hips.append(obj.hip_angles(sim).abs().rad2deg())
             feet = obj.contacts(sim).bool()
             active, swing = t.gait()
             support = ((feet & active).any(1) & ~(feet & ~active).any(1)
@@ -79,6 +79,7 @@ def evaluate(args):
             gait = (matches & active).sum(1) / active.sum(1)
             records.append(torch.stack((alive, support, gait, delta[:, :2].square().sum(1),
                                         delta[:, 2].square()), dim=1))
+        hips = torch.stack(hips).reshape(-1, 4, n, 4).cpu()
         stats = torch.stack(records).reshape(-1, 4, n, 5).cpu()
         repeated = ((landings >= 2) | ~active).all(1).reshape(4, n).cpu()
         for i, (order, velocity) in enumerate(groups):
@@ -86,9 +87,12 @@ def evaluate(args):
             result = f"{order[:stage+1]} cmd={velocity} survived={int(good.sum())}/{n}"
             if good.any():
                 vals = stats[:, i, good].mean((0, 1))
+                support_legs = (slice(None), slice(2, 4), slice(0, 2))[order[stage]]
+                angles = hips[:, i, good, support_legs]
                 marching = (stats[:, i, :, 1].mean(0) >= .9) & repeated[i] & good
                 result += (f" marching={int(marching.sum())}/{n} support={vals[1]:.1%} gait_match={vals[2]:.1%}"
-                           f" xy_rmse={vals[3].sqrt():.3f} yaw_rmse={vals[4].sqrt():.3f}")
+                           f" xy_rmse={vals[3].sqrt():.3f} yaw_rmse={vals[4].sqrt():.3f}"
+                           f" hip_abs_deg={angles.mean():.2f} hip_p95_deg={angles.quantile(.95):.2f}")
             print(result)
         if not alive.any():
             print("All trials terminated. No later switch was reached.")

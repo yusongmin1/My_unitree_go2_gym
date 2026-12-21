@@ -15,41 +15,25 @@ from mjlab.scene import Scene
 from rsl_rl.models import MLPModel
 from tensordict import TensorDict
 
-from go2_stand import LEGS
+from go2_stand import LEGS, ACTOR_DIM
+from go2_stand.checkpoints import resolve_checkpoint
 from go2_stand.config import make_env, make_runner
 from go2_stand.controls import Controls, read_pad, run_window
 
-RUNS = Path(__file__).resolve().parent / "logs/rsl_rl/go2_stand"
 MODES = ("QUAD", "REAR", "FRONT")
 
 
 def load_policy(path):
     cfg = make_runner()
     a = cfg.actor
-    actor = MLPModel(TensorDict({"actor": torch.zeros(1, 58)}, batch_size=[1]),
+    actor = MLPModel(TensorDict({"actor": torch.zeros(1, ACTOR_DIM)}, batch_size=[1]),
                      cfg.obs_groups, "actor", 12, hidden_dims=a.hidden_dims,
                      activation=a.activation, obs_normalization=a.obs_normalization,
                      distribution_cfg=a.distribution_cfg.copy())
-    if path is None:
-        candidates = sorted(RUNS.glob("*/model_*.pt"),
-                            key=lambda p: (p.parent.name, int(p.stem.split("_")[-1])),
-                            reverse=True)
-        if not candidates:
-            raise FileNotFoundError(f"No Go2 checkpoints under {RUNS}. Use --checkpoint.")
-    else:
-        candidates = [path]
-    for candidate in candidates:
-        try:
-            # The latest checkpoint may still be in the process of being written.
-            saved = torch.load(candidate, map_location="cpu", weights_only=True)
-        except (OSError, RuntimeError, EOFError) as exc:
-            if path is not None or candidate == candidates[-1]:
-                raise
-            print(f"Skipping unreadable checkpoint {candidate}: {exc}")
-            continue
-        actor.load_state_dict(saved["actor_state_dict"], strict=True)
-        print(f"Loaded {candidate}")
-        return actor.eval().as_jit().eval(), cfg.clip_actions, candidate
+    candidate, state = resolve_checkpoint(path)
+    actor.load_state_dict(state, strict=True)
+    print(f"Loaded {candidate}")
+    return actor.eval().as_jit().eval(), cfg.clip_actions, candidate
 
 
 class NativeGo2:
@@ -78,6 +62,7 @@ class NativeGo2:
         scale = cfg.actions["residual"].scale
         self.scale = np.array([next(v for pat, v in scale.items() if re.fullmatch(pat, n))
                                for n in self.names])
+        self.gyro = m.sensor("robot/imu_ang_vel").adr[0]
         self.feet = [m.sensor(f"feet_{leg}_foot_collision_found").adr[0] for leg in LEGS]
         self.body_contacts = [m.sensor(i).adr[0] for i in range(m.nsensor)
                               if m.sensor(i).name.startswith("body_ground_")
@@ -107,10 +92,10 @@ class NativeGo2:
     def observe(self):
         d = self.data
         gravity = -d.xmat[self.root, 6:9]
-        return np.concatenate((self.term.command[0].numpy(), self.twist(), d.qvel[3:6],
+        # The body-frame gyro is a raw IMU measurement. twist() is for diagnostics only.
+        return np.concatenate((self.term.command[0].numpy(), d.sensordata[self.gyro:self.gyro+3],
                                gravity, d.qpos[self.qidx] - self.default,
-                               d.qvel[self.vidx] * .05, self.last,
-                               d.sensordata[self.feet] > 0)).astype(np.float32)
+                               d.qvel[self.vidx] * .05, self.last)).astype(np.float32)
 
     @torch.no_grad()
     def step(self, mode, velocity):
@@ -141,20 +126,24 @@ def smoke_test(sim):
             sim.reset()
             print(f"sequence={sequence}  command={speed}")
             for mode, seconds in zip(sequence, (2., 4., 4., 4.)):
-                velocities, states = [], []
+                velocities, states, hips = [], [], []
                 for i in range(round(seconds / sim.dt)):
                     sim.step(mode, speed)
                     if sim.fallen():
                         raise RuntimeError(f"Fall at {sim.data.time:.2f} s, target {MODES[mode]}")
                     if (i+1)*sim.dt > seconds-1.5:
                         velocities.append(sim.twist())
+                        hips.append(np.rad2deg(sim.data.qpos[sim.qidx[::3]]))
                         states.append(sim.data.sensordata[sim.feet] > 0)
                 contacts = np.asarray(states)
                 active = np.array(((1,1,1,1),(0,0,1,1),(1,1,0,0))[mode], dtype=bool)
                 valid = contacts[:, active].any(1) & ~contacts[:, ~active].any(1)
                 strikes = (~contacts[:-1] & contacts[1:]).sum(0)
+                active_hips = np.abs(np.array(hips)[:, active])
                 print(f"  {MODES[mode]:5}  mean velocity {np.mean(velocities, 0).round(3)}"
-                      f"  support {valid.mean():.1%}  touchdowns {strikes}")
+                      f"  support {valid.mean():.1%}  touchdowns {strikes}"
+                      f"  |hip| mean/p95 (active, deg) {active_hips.mean():.2f}/"
+                      f"{np.percentile(active_hips, 95):.2f}")
                 if valid.mean() < .9 or (strikes[active] < 1).any():
                     raise RuntimeError("Expected support or stepping was not reached")
 

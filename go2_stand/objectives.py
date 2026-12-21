@@ -91,3 +91,22 @@ def achieved(env, rear):
     t = cmd(env).command[:, 6] * (1 if rear else -1)
     return ((t > .99) & (gravity_error(env) < .07) & (support_pair.sum(1) > 0)
             & (free_pair.sum(1) == 0)).float()
+
+
+def hip_angles(env):
+    """Go2 XML orders hip, thigh and calf for each leg."""
+    return env.scene["robot"].data.joint_pos[:, 0::3]
+
+
+def hip_deviation(env):
+    # Regularize measured angles. Penalize excursions beyond 6 degrees more.
+    q = hip_angles(env)
+    return (q.square() + 3. * (q.abs() - math.radians(6.)).relu().square()).mean(1)
+
+
+def hip_abs_deg(env):
+    return hip_angles(env).abs().mean(1).rad2deg()
+
+
+def hip_peak_deg(env):
+    return hip_angles(env).abs().amax(1).rad2deg()

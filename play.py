@@ -2,7 +2,7 @@
 import argparse
 from mjlab.scripts.play import PlayConfig, run_play
 from go2_stand import TASK
-from evaluate import latest
+from go2_stand.checkpoints import resolve_checkpoint
 
 
 if __name__ == "__main__":
@@ -10,4 +10,4 @@ if __name__ == "__main__":
     parser.add_argument("--checkpoint")
     args = parser.parse_args()
     run_play(TASK, PlayConfig(viewer="viser", num_envs=1,
-                              checkpoint_file=args.checkpoint or str(latest())))
+                              checkpoint_file=str(resolve_checkpoint(args.checkpoint)[0])))
