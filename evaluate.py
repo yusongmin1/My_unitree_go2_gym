@@ -1,0 +1,108 @@
+"""Evaluate live checkpoints without counting auto-resets as successful switches."""
+import argparse
+from dataclasses import asdict
+from pathlib import Path
+import torch
+from mjlab.envs import ManagerBasedRlEnv
+from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
+from go2_stand import TASK
+from go2_stand import objectives as obj
+
+
+def latest():
+    runs = Path(__file__).resolve().parent / "logs/rsl_rl/go2_stand"
+    return max(runs.glob("*/model_*.pt"), key=lambda path: path.stat().st_mtime_ns)
+
+
+@torch.inference_mode()
+def evaluate(args):
+    ckpt = args.checkpoint or latest()
+    cfg, rl = load_env_cfg(TASK, play=True), load_rl_cfg(TASK)
+    n = args.trials
+    cfg.scene.num_envs = n * 4
+    cfg.seed = 73
+    cfg.viewer.width, cfg.viewer.height = 960, 544
+    cfg.viewer.max_extra_envs = 0
+    cfg.viewer.distance, cfg.viewer.azimuth, cfg.viewer.elevation = 1.65, 115., -14.
+    sim = ManagerBasedRlEnv(cfg=cfg, device=args.device,
+                            render_mode="rgb_array" if args.video else None)
+    env = RslRlVecEnvWrapper(sim, clip_actions=rl.clip_actions)
+    runner = MjlabOnPolicyRunner(env, asdict(rl), device=args.device)
+    runner.load(str(ckpt), load_cfg={"actor": True}, map_location=args.device)
+    policy = runner.get_inference_policy(device=args.device)
+    print(f"Evaluating {ckpt}")
+    video = None
+    if args.video:
+        import imageio_ffmpeg
+        video = imageio_ffmpeg.write_frames(str(args.video), (960, 544), fps=25,
+                                             codec="libx264", quality=8)
+        video.send(None)
+    # Parallel groups test both directions at zero speed and while moving.
+    groups = [(order, velocity) for order in ((0,1,2,0), (0,2,1,0))
+              for velocity in ((0., 0., 0.), tuple(args.velocity))]
+    t = obj.cmd(sim)
+    alive = torch.ones(4*n, device=args.device, dtype=torch.bool)
+    assert sim.scene["feet"].primary_names == [f"{s}_foot_collision" for s in ("FL","FR","RL","RR")]
+    assert (t.command[:, 3] == 1).all()
+    for stage, duration in enumerate((2., 4., 4., 4.)):
+        for i, (order, velocity) in enumerate(groups):
+            t.set_command(order[stage], *velocity, env_ids=slice(i*n, (i+1)*n))
+        obs = env.get_observations()
+        torch.testing.assert_close(obs["actor"][:, :9], t.command)
+        records = []
+        raised_since_contact = torch.zeros(4*n, 4, device=args.device, dtype=torch.bool)
+        landings = torch.zeros_like(raised_since_contact, dtype=torch.int32)
+        for k in range(round(duration/sim.step_dt)):
+            obs, _, done, _ = env.step(policy(obs))
+            alive &= ~done.bool()
+            if video is not None and k % 2 == 0:
+                if alive[0].item():
+                    video.send(sim.render().copy())
+                else:
+                    video.close()
+                    video = None
+                    print("Recorded trial terminated, stopping video.")
+            # Use the last 1.5 s of each command to exclude the transition.
+            if k < round((duration-1.5)/sim.step_dt):
+                continue
+            feet = obj.contacts(sim).bool()
+            active, swing = t.gait()
+            support = ((feet & active).any(1) & ~(feet & ~active).any(1)
+                       & (obj.gravity_error(sim) < .07))
+            delta = obj.twist(sim) - t.command[:, :3]
+            raised = (obj.clearance(sim) > .02) & ~feet
+            raised_since_contact |= raised & active
+            landings += raised_since_contact & feet & active
+            raised_since_contact &= ~feet
+            matches = torch.where(swing > .25, raised, feet)
+            gait = (matches & active).sum(1) / active.sum(1)
+            records.append(torch.stack((alive, support, gait, delta[:, :2].square().sum(1),
+                                        delta[:, 2].square()), dim=1))
+        stats = torch.stack(records).reshape(-1, 4, n, 5).cpu()
+        repeated = ((landings >= 2) | ~active).all(1).reshape(4, n).cpu()
+        for i, (order, velocity) in enumerate(groups):
+            good = stats[-1, i, :, 0].bool()
+            result = f"{order[:stage+1]} cmd={velocity} survived={int(good.sum())}/{n}"
+            if good.any():
+                vals = stats[:, i, good].mean((0, 1))
+                marching = (stats[:, i, :, 1].mean(0) >= .9) & repeated[i] & good
+                result += (f" marching={int(marching.sum())}/{n} support={vals[1]:.1%} gait_match={vals[2]:.1%}"
+                           f" xy_rmse={vals[3].sqrt():.3f} yaw_rmse={vals[4].sqrt():.3f}")
+            print(result)
+        if not alive.any():
+            print("All trials terminated. No later switch was reached.")
+            break
+    if video is not None:
+        video.close()
+    env.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--video", type=Path, help="Save first zero-speed trial as MP4")
+    parser.add_argument("--trials", type=int, default=16)
+    parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--velocity", type=float, nargs=3, default=(.18, .05, .2))
+    evaluate(parser.parse_args())
