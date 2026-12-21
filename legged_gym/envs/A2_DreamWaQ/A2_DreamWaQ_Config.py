@@ -187,17 +187,19 @@ class A2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             joint_power=-2e-5
             # 非高台：对角步态偏差惩罚；高台：左右关节对称偏差惩罚（系数均为负）
             diagonal_gait = -1.0
-            lr_symmetry = -0.1
-            # m20 git 历史三高台奖励（f57d545）
-            highplatform_height = 1.0  # 高台基座高度>阈值奖励(不上掉坑)
+            # lr_symmetry = -0.1
+            # m20 高台奖励/惩罚
+            highplatform_height = 1.0  # 高台 x 超过坑前沿+0.2m 且两后腿高度>0 奖励(爬出坑)
             highplatform_front_force = 1.5  # 前脚上台+前脚垂直接触力达标
             highplatform_front_wheel_height_diff = -2.0  # 左右前脚高度差>阈值惩罚
+            highplatform_yaw = -3.5  # 高台航向相对 commands[:,3] 偏移平方惩罚
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
         base_height_target = 0.45
         max_contact_force = 500. # forces above this value are penalized
         clearance_height_target = -0.22
-        highplatform_height_threshold = 0.3  # [m]
+        highplatform_pit_size = 4.0  # [m], 与 terrain pit_terrain(platform_size=4) 一致
+        highplatform_past_pit_margin = 0.2  # [m], x > 坑前沿 + margin 给奖励
         highplatform_front_force_threshold = 120.0  # [N]
         highplatform_front_wheel_height_diff_threshold = 0.25  # [m]
     class normalization:

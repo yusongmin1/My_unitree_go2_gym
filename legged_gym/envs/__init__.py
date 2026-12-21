@@ -36,6 +36,13 @@ from legged_gym.envs.Go2_Cts.Go2_Cts_Config import Go2_Cts_Cfg_Yu, Go2_Cts_PPO_Y
 from legged_gym.envs.Go2_AMP_Cts.Go2_AMP_Cts import Go2_AMP_Cts_Robot
 from legged_gym.envs.Go2_AMP_Cts.Go2_AMP_Cts_Config import Go2_AMP_Cts_Cfg_Yu, Go2_AMP_Cts_PPO_Yu
 
+# ========== AMP + CTS 高速跑步（RLvRL 网格速度课程 + 粗糙 ±3cm）==========
+from legged_gym.envs.Go2_AMP_Cts_Run.Go2_AMP_Cts_Run import Go2_AMP_Cts_Run_Robot
+from legged_gym.envs.Go2_AMP_Cts_Run.Go2_AMP_Cts_Run_Config import (
+    Go2_AMP_Cts_Run_Cfg_Yu,
+    Go2_AMP_Cts_Run_PPO_Yu,
+)
+
 from legged_gym.utils.task_registry import task_registry
 
 
@@ -60,5 +67,11 @@ task_registry.register( "a2_cts", A2_Cts_Robot, A2_Cts_Cfg_Yu(), A2_Cts_PPO_Yu()
 
 # ===== AMP + CTS 任务 =====
 task_registry.register( "go2_amp_cts", Go2_AMP_Cts_Robot, Go2_AMP_Cts_Cfg_Yu(), Go2_AMP_Cts_PPO_Yu())
+task_registry.register(
+    "go2_amp_cts_run",
+    Go2_AMP_Cts_Run_Robot,
+    Go2_AMP_Cts_Run_Cfg_Yu(),
+    Go2_AMP_Cts_Run_PPO_Yu(),
+)
 
 print("注册的任务:  ",task_registry.task_classes)

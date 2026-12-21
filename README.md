@@ -193,7 +193,9 @@ python legged_gym/scripts/play_cts.py --task=a2_cts
 ```bash
 python legged_gym/scripts/play_amp_cts.py --task=go2_amp_cts
 ```
-
+```bash
+python legged_gym/scripts/play_amp_cts.py --task=go2_amp_cts_run
+```
 #### AMP 动作数据回放（查看 mocap 参考动作，isaacgym 版）
 ```bash
 python legged_gym/scripts/replay_amp_data.py --task=go2_amp_cts
@@ -348,14 +350,14 @@ python deploy_mujoco/sim2sim_go2_pie.py --load_model logs/go2_pie/<run>/model_xx
 - [x] 14. 四条腿抬脚高度和抬脚时间不一致，推测是feet_air_time奖励的影响，去掉feet_air_time奖励，发现四条腿抬脚高度趋于一致，amp_cts任务提供的是加上的，其他任务没有加，可以进行对比2026/8/24
 - [x] 15. 下楼梯会滑下去，滑下去也会失控
 - [x] 16. 下楼梯后腿绊在楼梯上导致翻倒,dreamwaq任务,这是奖励的问题,小狗腿部太短，正常下楼梯会有腿部和楼梯的碰撞，碰撞奖励删除就不会出现此问题,
-- [ ] 17. 下楼梯虽然不会摔倒，但是没有采用对角步态，不是那么稳定
+- [ ] 17. 下楼梯虽然不会摔倒，但是没有采用对角步态，稳定没有对角步态高
 - [ ] 18. 走歪
 - [x] 19. 后退不走直线
 - [x] 20. 横着走特别慢 amp任务 2026/9/14 修改amp obs解决此问题
 - [ ] 21. 横着走会摔倒，dreamwaq任务已经不会摔倒了
 - [x] 22. 一个楼梯没上去，后腿会发疯,添加转子惯量后此现象消失
-- [ ] 23. 速度过低时机器人在楼梯上被卡住，下楼梯较为明显
-- [ ] 24. 第一次上楼梯有一个比较严重的磕碰
+- [ ] 23. 速度过低时机器人在楼梯上被卡住,0.5m/s及以下，下楼梯较为明显
+- [ ] 24. 第一次上楼梯有一个比较严重的磕碰，部分模型解决
 - [ ] 25. 倒着下楼梯后会磕碰到地面
 - [ ] 26. 高速度高角速度失稳
 - [ ] 27. amp 3m/s的速度在不平坦地形上奔跑
@@ -370,10 +372,10 @@ python deploy_mujoco/sim2sim_go2_pie.py --load_model logs/go2_pie/<run>/model_xx
 - [ ] 36. 鲁棒性不如moe cts开源框架
 - [ ] 37. parkour 训练不出来(PIE)
 - [ ] 38. 不添加惯量就发疯，moe-cts不添加惯量也没事
-- [ ] 39. 删除碰撞之后左脚踩右脚
+- [x] 39. 删除碰撞之后左脚踩右脚
 - [ ] 40. 对称性奖励，不是硬限制，改为数据扩充
-- [ ] 41. 上楼梯不走直线
-
+- [ ] 41. 上楼梯略微不走直线
+- [ ] 42. 倒地恢复融合进来
 # 参考文章
 https://arxiv.org/pdf/2205.02824
  

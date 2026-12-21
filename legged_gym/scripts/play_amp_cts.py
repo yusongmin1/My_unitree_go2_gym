@@ -72,7 +72,7 @@ def play(args):
     img_idx = 0
 
     for i in range(10*int(env.max_episode_length)):
-        env.commands[:, 0]=0.5
+        env.commands[:, 0]=4.0
         env.commands[:, 1]=0.
         env.commands[:, 2]=0.
         actions = policy(obs.detach(), obs_hist_buf.detach(), privileged_buf.detach())
@@ -109,7 +109,7 @@ def play(args):
 
 if __name__ == '__main__':
     EXPORT_POLICY = True
-    RECORD_FRAMES = True
+    RECORD_FRAMES = False
     MOVE_CAMERA = False
     args = get_args()
     play(args)

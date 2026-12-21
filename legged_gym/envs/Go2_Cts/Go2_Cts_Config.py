@@ -166,7 +166,7 @@ class Go2_Cts_Cfg_Yu( LeggedRobotCfg ):
             base_height=-1.0
             torques = -0.0001#
             dof_acc = -2.5e-7#-7
-            # collision = -1.
+            collision = -1.
             action_rate = -0.01
             # feet_air_time =  1.0
             # stand_still=-0.5

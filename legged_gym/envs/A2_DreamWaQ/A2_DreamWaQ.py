@@ -973,9 +973,23 @@ class A2_DreamWaQ_Robot(BaseTask):
 
         return heights.view(self.num_envs, -1) * self.terrain.cfg.vertical_scale
 
+    def _height_error_gravity_cos(self):
+        """cos θ，θ 为高度误差方向（机体系 +z）与 -重力投影 的夹角。"""
+        # 误差方向 e：机体系基座高度轴
+        error_dir = torch.zeros(self.num_envs, 3, device=self.device, dtype=self.projected_gravity.dtype)
+        error_dir[:, 2] = 1.0
+        # 重力投影 g_proj；取 -g_proj 作为与误差比夹角的参考方向
+        g_proj = self.projected_gravity
+        # cos θ = (e · (-g_proj)) / (|e| |g_proj|)
+        cos_theta = torch.sum(error_dir * (-g_proj), dim=-1) / (
+            error_dir.norm(dim=-1) * g_proj.norm(dim=-1).clamp_min(1e-6)
+        )
+        return cos_theta
+
     def _get_base_heights(self, env_ids=None):
         """ Samples heights of the terrain at required points around each robot.
-            The points are offset by the base's position and rotated by the base's yaw
+            The points are offset by the base's position and rotated by the base's yaw.
+            Effective height h = |e_z| * cos θ, θ = ∠(error_dir, -projected_gravity).
 
         Args:
             env_ids (List[int], optional): Subset of environments for which to return the heights. Defaults to None.
@@ -986,8 +1000,9 @@ class A2_DreamWaQ_Robot(BaseTask):
         Returns:
             [type]: [description]
         """
+        cos_theta = self._height_error_gravity_cos()
         if self.cfg.terrain.mesh_type == 'plane':
-            return self.root_states[:, 2].clone()
+            return self.root_states[:, 2].clone() * cos_theta
         elif self.cfg.terrain.mesh_type == 'none':
             raise NameError("Can't measure height with terrain mesh type 'none'")
 
@@ -1013,6 +1028,7 @@ class A2_DreamWaQ_Robot(BaseTask):
 
         base_height =  heights.view(self.num_envs, -1) * self.terrain.cfg.vertical_scale
         base_height = torch.mean(self.root_states[:, 2].unsqueeze(1) - base_height, dim=1)
+        base_height = base_height * cos_theta
 
         return base_height
     def _reward_lin_vel_z(self):
@@ -1206,12 +1222,18 @@ class A2_DreamWaQ_Robot(BaseTask):
         return (front + rear) * self._highplatform_mask().float()
 
     def _reward_highplatform_height(self):
-        """高台上基座世界系高度超过阈值时给奖励(鼓励不上掉坑)。m20 git f57d545"""
+        """高台上: 基座 x 超过坑前沿(+x)+margin，且两只后腿高度>0 时给奖励(爬出坑)。"""
         if self.cfg.terrain.mesh_type not in ["heightfield", "trimesh"]:
             return torch.zeros(self.num_envs, device=self.device)
         is_hp = self._highplatform_mask()
-        above = self.root_states[:, 2] > self.cfg.rewards.highplatform_height_threshold
-        return above.float() * is_hp.float()
+        # pit_terrain(platform_size=4): 坑中心=env_origins，半宽=2m，前沿=中心+半宽
+        pit_half = 0.5 * self.cfg.rewards.highplatform_pit_size
+        margin = self.cfg.rewards.highplatform_past_pit_margin
+        past_pit = self.root_states[:, 0] > (self.env_origins[:, 0] + pit_half + margin)
+        rb = self.rigid_body_states.view(self.num_envs, self.num_bodies, 13)
+        rear_z = rb[:, self.rear_feet_indices, 2]
+        rear_up = torch.all(rear_z > 0., dim=1)
+        return (past_pit & rear_up & is_hp).float()
 
     def _reward_highplatform_front_force(self):
         """高台上: 前脚高于z=0、后脚低于z=0、且前脚垂直接触力均超阈值 -> 奖励。m20 git f57d545"""
@@ -1238,3 +1260,13 @@ class A2_DreamWaQ_Robot(BaseTask):
             height_diff - self.cfg.rewards.highplatform_front_wheel_height_diff_threshold, min=0.
         )
         return excess * is_hp.float()
+
+    def _reward_highplatform_yaw(self):
+        """高台上惩罚实际航向相对 commands[:,3]（目标通常为0）的偏移平方。m20 highplatform_yaw"""
+        if self.cfg.terrain.mesh_type not in ["heightfield", "trimesh"]:
+            return torch.zeros(self.num_envs, device=self.device)
+        is_hp = self._highplatform_mask()
+        forward = quat_apply(self.base_quat, self.forward_vec)
+        actual_heading = torch.atan2(forward[:, 1], forward[:, 0])
+        heading_error = wrap_to_pi(self.commands[:, 3] - actual_heading)
+        return torch.square(heading_error) * is_hp.float()

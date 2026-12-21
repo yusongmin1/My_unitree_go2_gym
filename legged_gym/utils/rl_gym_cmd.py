@@ -31,7 +31,7 @@ DEFAULT_TERRAIN_PROPORTIONS = [0.15, 0.15, 0.25, 0.30, 0.10, 0.05]
 
 DEFAULT_TERRAIN_MAX_COMMAND_RANGES: Dict[str, Dict[str, Tuple[float, float]]] = {
     "flat": {
-        "lin_vel_x": (-4.0, 4.0),
+        "lin_vel_x": (-2.5, 2.5),
         "lin_vel_y": (-1.0, 1.0),
         "ang_vel_yaw": (-3.0, 3.0),
     },
@@ -125,13 +125,13 @@ DEFAULT_COMMAND_RANGE_CURRICULUM = (
     },
     {
         "iter": 20000,
-        "lin_vel_x": (-3.0, 3.0),
+        "lin_vel_x": (-2.5, 2.5),
         "lin_vel_y": (-1.0, 1.0),
         "ang_vel_yaw": (-2.5, 2.5),
     },
     {
         "iter": 35000,
-        "lin_vel_x": (-4.0, 4.0),
+        "lin_vel_x": (-2.5, 2.5),
         "lin_vel_y": (-1.0, 1.0),
         "ang_vel_yaw": (-3.0, 3.0),
     },

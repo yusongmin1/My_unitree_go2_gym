@@ -298,7 +298,7 @@ class Go2_AMP_Cts_PPO_Yu(LeggedRobotCfgPPO):
         max_iterations = 50000 # number of policy updates
 
         # logging
-        save_interval = 500 # check for potential saves every this many iterations
+        save_interval = 100 # check for potential saves every this many iterations
         experiment_name = 'go2_amp_cts'
         run_name = ''
         # load and resume
