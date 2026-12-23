@@ -344,7 +344,7 @@ class RLGymCommandManager:
                 torch.full_like(cats, self._flat_category),
                 cats,
             )
-            # Clamp unknown idx (parkour cells etc.) into known name range
+            # Clamp unknown idx (corridor etc.) into known name range
             cats = torch.clamp(cats, 0, len(self.terrain_names) - 1)
             return cats
 

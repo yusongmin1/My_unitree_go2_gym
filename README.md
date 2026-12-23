@@ -10,7 +10,7 @@
 </p>
  
 <p align="center">
-  本仓库融合了多种强化学习算法（标准 PPO、DreamwaQ、AMP、CTS、PIE），在一个统一框架内支持 12 种训练任务。
+  本仓库融合了多种强化学习算法（标准 PPO、DreamwaQ、AMP、CTS），在一个统一框架内支持 10 种训练任务。
 </p>
  
 ---
@@ -26,7 +26,6 @@
 | **DreamwaQ** | `go2_stand` | `Go2_Stand/` | `PPO_DreamWaQ` / `DreamWaQRunner` |
 | **DreamwaQ** | `go2_dreamwaq` | `Go2_DreamWaQ/` | `PPO_DreamWaQ` / `DreamWaQRunner` |
 | **DreamwaQ** | `a2_dreamwaq` | `A2_DreamWaQ/` | `PPO_DreamWaQ` / `DreamWaQRunner` |
-| **PIE（DreamwaQ 栈）** | `go2_pie` | `Go2_PIE/` | `PPO_DreamWaQ` / `DreamWaQRunner` |
 | **AMP + DreamwaQ** | `go2_amp_dreamwaq` | `Go2_AMP_DreamWaQ/` | `PPO_DreamWaQ_AMP` / `DreamWaQRunner_AMP` |
 | **CTS** | `go2_cts` | `Go2_Cts/` | `CTS` / `OnPolicyRunnerCTS` |
 | **CTS** | `a2_cts` | `A2_Cts/` | `CTS` / `OnPolicyRunnerCTS` |
@@ -37,7 +36,6 @@
 - **DreamwaQ**：基于隐式地形想象（CENet/VAE）的鲁棒四足运动，从历史观测编码出隐式地形 latent + 显式线速度估计。参考论文 [Learning Robust Quadrupedal Locomotion With Implicit Terrain Imagination via Deep Reinforcement Learning](https://arxiv.org/abs/2301.10602)。`go2_stand` 也使用该算法栈。
 - **AMP（Adversarial Motion Priors）**：用判别器引导策略学习参考动作（mocap 数据），让运动风格更自然。参考 [rl_amp](https://github.com/fan-ziqi/rl_amp)。
 - **CTS（Concurrent Teacher-Student）**：师生并行训练 + 隐变量蒸馏，teacher 吃 privileged obs，student 吃 history obs。参考论文 [arxiv 2405.10830](https://arxiv.org/abs/2405.10830)。
-- **PIE（Parkour with Interval Exercises，跑酷任务）**：基于 DreamwaQ 算法栈的跑酷地形任务。地形为跑酷 7 类（断崖 gap / 石阵 / 双排石 / 单排石 / 独木桥 / 跨栏 / 半坡，共 0.65；半坡最高约 33°）+ 纵向上下楼梯（台阶宽 0.25m / 0.30m 各 0.10）+ 纯粗糙地（0.15），复用 `terrain.py` 的 curriculum 难度分级。
  
 ---
  
@@ -98,11 +96,6 @@ python legged_gym/scripts/train.py --task=go2_dreamwaq --headless
 ```bash
 # 宇树 A2（资产来自 unitree_ros/a2_description）
 python legged_gym/scripts/train.py --task=a2_dreamwaq --headless
-```
- 
-#### PIE 任务（跑酷地形，DreamwaQ 栈）
-```bash
-python legged_gym/scripts/train.py --task=go2_pie --headless
 ```
  
 #### AMP + DreamwaQ 任务
@@ -173,11 +166,6 @@ python legged_gym/scripts/play_dreamwaq.py --task=a2_dreamwaq
 
 ```bash
 python legged_gym/scripts/play_dreamwaq.py --task=go2_amp_dreamwaq
-```
- 
-#### PIE 任务（DreamwaQ 栈）
-```bash
-python legged_gym/scripts/play_dreamwaq.py --task=go2_pie
 ```
  
 #### CTS 任务
@@ -281,20 +269,9 @@ python deploy_mujoco/sim2sim_a2_cts.py --terrain
 python deploy_mujoco/sim2sim_go2_amp_cts.py
 ```
 
-#### PIE 任务（深度相机 + GRU；默认自动加载最新 checkpoint）
-```bash
-# 自动找 logs/go2_pie 下最新 model_*.pt
-python deploy_mujoco/sim2sim_go2_pie.py
-
-# 也可手动指定
-python deploy_mujoco/sim2sim_go2_pie.py --load_model logs/go2_pie/<run>/model_xxx.pt
-```
-深度输入对齐训练：MuJoCo `pie_head_depth` 渲染 **48×27**，四边裁 2 → **2×23×44**。加 `--terrain` 用地形场景。
-
 **说明**：
 - 各脚本默认从 `logs/<experiment_name>/exported/policies/` 加载导出的策略（需先运行对应 Play 脚本导出）。
 - 可通过 `--load_model` 参数指定其他策略文件路径。
-- PIE 网络改版后旧 checkpoint 不兼容，需用新架构重训的模型。
  
 ---
  
@@ -309,7 +286,6 @@ python deploy_mujoco/sim2sim_go2_pie.py --load_model logs/go2_pie/<run>/model_xx
 │   │   ├── Go2_Stand/            # DreamwaQ: go2_stand（倒立/直立/四足）
 │   │   ├── Go2_DreamWaQ/         # DreamwaQ 任务（Go2）
 │   │   ├── A2_DreamWaQ/          # DreamwaQ 任务（Unitree A2）
-│   │   ├── Go2_PIE/              # PIE 跑酷任务（DreamwaQ 栈 + 跑酷地形）
 │   │   ├── Go2_AMP_DreamWaQ/     # AMP + DreamwaQ 任务
 │   │   ├── Go2_Cts/              # CTS 任务（Go2）
 │   │   ├── A2_Cts/               # CTS 任务（Unitree A2）
@@ -335,47 +311,42 @@ python deploy_mujoco/sim2sim_go2_pie.py --load_model logs/go2_pie/<run>/model_xx
  
 # TODO List
 - [X] 1.  jump任务原地转圈不行，参考go2_trot的修改command即可解决此问题  2026/8/16
-- [ ] 2.  jump和trot 原地转圈会偏离原始位置，原地站立由于相位的原因会抖动
-- [ ] 3.  trot 的原地转圈在isaacgym中看到基座有点晃动，需要修改
-- [ ] 4.  stand 任务关节抖动，静止时后退，没有下落控制，粗糙地面没有加入训练,角速度追踪不好 ,准备把倒立，直立，平地放到一个模型中去训练，直接粗糙地形，加相位
-- [ ] 5.  跳远 以及空翻任务要修改粗糙地面上，使用amp任务，在行走的状态下可以切换
-- [x] 6.  dreamwaq原理写的有问题，需要修改 2026/9/6 已修改好dreamwaq任务的原理
-- [x] 7.  爬楼梯任务走停住会翻车 dreamwaq任务，不会立即刹停，修改网络后会立刻刹停，cts任务本就可以立即刹停 2026/9/6
-- [ ] 8.  步态规范程度不如dreamwaq 还有吴金泽那篇
-- [ ] 9.  后退拖地，步态奖励没有生效
-- [ ] 10. amp数据集质量不高,前进的数据集质量较差，行走时基座晃动amp任务数据质量的问题
-- [x] 11. 站歪,critic删除随机化信息
-- [ ] 12. 原地转圈拖地，amp比不加amp效果好，但还不是正确的思路
-- [x] 13. 速度采样有死区，在amp任务中存在某些关节角度下发command不动的现象 2026/8/22 ,reset_dof_pos 0.5到1.5,尽量覆盖全部空间，此外对于amp任务，要等待至机器人可以完整上楼梯，否则会卡住导致command死区
-- [x] 14. 四条腿抬脚高度和抬脚时间不一致，推测是feet_air_time奖励的影响，去掉feet_air_time奖励，发现四条腿抬脚高度趋于一致，amp_cts任务提供的是加上的，其他任务没有加，可以进行对比2026/8/24
-- [x] 15. 下楼梯会滑下去，滑下去也会失控
-- [x] 16. 下楼梯后腿绊在楼梯上导致翻倒,dreamwaq任务,这是奖励的问题,小狗腿部太短，正常下楼梯会有腿部和楼梯的碰撞，碰撞奖励删除就不会出现此问题,
-- [ ] 17. 下楼梯虽然不会摔倒，但是没有采用对角步态，稳定没有对角步态高
-- [ ] 18. 走歪
-- [x] 19. 后退不走直线
-- [x] 20. 横着走特别慢 amp任务 2026/9/14 修改amp obs解决此问题
-- [ ] 21. 横着走会摔倒，dreamwaq任务已经不会摔倒了
-- [x] 22. 一个楼梯没上去，后腿会发疯,添加转子惯量后此现象消失
-- [ ] 23. 速度过低时机器人在楼梯上被卡住,0.5m/s及以下，下楼梯较为明显
-- [ ] 24. 第一次上楼梯有一个比较严重的磕碰，部分模型解决
-- [ ] 25. 倒着下楼梯后会磕碰到地面
-- [ ] 26. 高速度高角速度失稳
-- [ ] 27. amp 3m/s的速度在不平坦地形上奔跑
-- [ ] 28. 自身负载还不够大
-- [x] 29. 平地发疯，在仿真中就能看出来
-- [x] 30. 后退不会回到正确的位置
-- [x] 31. 爬楼梯后腿使用大腿跨越楼梯，这是不正确的思路,stumble奖励系数过大
-- [x] 32. go2温度高了之后性能下降，torque_multiplier_range 改为 0.8 1.2 会明显感受到原来的性能下降现象减少
-- [ ] 33. 机器人行走有时候基座有横滚不平，pitch角度不平
-- [ ] 34. 高速运动时基座高度降低,
-- [ ] 35. 上楼梯的时候基座偏低,容易磕碰到腿部
-- [ ] 36. 鲁棒性不如moe cts开源框架
-- [ ] 37. parkour 训练不出来(PIE)
-- [ ] 38. 不添加惯量就发疯，moe-cts不添加惯量也没事
-- [x] 39. 删除碰撞之后左脚踩右脚
-- [ ] 40. 对称性奖励，不是硬限制，改为数据扩充
-- [ ] 41. 上楼梯略微不走直线
-- [ ] 42. 倒地恢复融合进来
+- [x] 2.  dreamwaq原理写的有问题，需要修改 2026/9/6 已修改好dreamwaq任务的原理
+- [x] 3.  爬楼梯任务走停住会翻车 dreamwaq任务，不会立即刹停，修改网络后会立刻刹停，cts任务本就可以立即刹停 2026/9/6
+- [ ] 4.  步态规范程度不如dreamwaq 还有吴金泽那篇
+- [ ] 5.  后退拖地，步态奖励没有生效
+- [ ] 6.  amp数据集质量不高,前进的数据集质量较差，行走时基座晃动amp任务数据质量的问题
+- [x] 7.  站歪,critic删除随机化信息
+- [ ] 8.  原地转圈拖地，amp比不加amp效果好，但还不是正确的思路
+- [x] 9.  速度采样有死区，在amp任务中存在某些关节角度下发command不动的现象 2026/8/22 ,reset_dof_pos 0.5到1.5,尽量覆盖全部空间，此外对于amp任务，要等待至机器人可以完整上楼梯，否则会卡住导致command死区
+- [x] 10. 四条腿抬脚高度和抬脚时间不一致，推测是feet_air_time奖励的影响，去掉feet_air_time奖励，发现四条腿抬脚高度趋于一致，amp_cts任务提供的是加上的，其他任务没有加，可以进行对比2026/8/24
+- [x] 11. 下楼梯会滑下去，滑下去也会失控
+- [x] 12. 下楼梯后腿绊在楼梯上导致翻倒,dreamwaq任务,这是奖励的问题,小狗腿部太短，正常下楼梯会有腿部和楼梯的碰撞，碰撞奖励删除就不会出现此问题,
+- [ ] 13. 下楼梯虽然不会摔倒，但是没有采用对角步态，稳定没有对角步态高
+- [ ] 14. 走歪
+- [x] 15. 后退不走直线
+- [x] 16. 横着走特别慢 amp任务 2026/9/14 修改amp obs解决此问题
+- [ ] 17. 横着走会摔倒，dreamwaq任务已经不会摔倒了
+- [x] 18. 一个楼梯没上去，后腿会发疯,添加转子惯量后此现象消失
+- [ ] 19. 速度过低时机器人在楼梯上被卡住,0.5m/s及以下，下楼梯较为明显
+- [ ] 20. 第一次上楼梯有一个比较严重的磕碰，部分模型解决
+- [ ] 21. 倒着下楼梯后会磕碰到地面
+- [ ] 22. 高速度高角速度失稳
+- [ ] 23. amp 3m/s的速度在不平坦地形上奔跑
+- [ ] 24. 自身负载还不够大
+- [x] 25. 平地发疯，在仿真中就能看出来
+- [x] 26. 后退不会回到正确的位置
+- [x] 27. 爬楼梯后腿使用大腿跨越楼梯，这是不正确的思路,stumble奖励系数过大
+- [x] 28. go2温度高了之后性能下降，torque_multiplier_range 改为 0.8 1.2 会明显感受到原来的性能下降现象减少
+- [ ] 29. 机器人行走有时候基座有横滚不平，pitch角度不平
+- [ ] 30. 高速运动时基座高度降低,
+- [ ] 31. 上楼梯的时候基座偏低,容易磕碰到腿部
+- [ ] 32. 鲁棒性不如moe cts开源框架
+- [ ] 33. 不添加惯量就发疯，moe-cts不添加惯量也没事
+- [x] 34. 删除碰撞之后左脚踩右脚
+- [ ] 35. 对称性奖励，不是硬限制，改为数据扩充
+- [ ] 36. 上楼梯略微不走直线
+- [ ] 37. 倒地恢复融合进来
 # 参考文章
 https://arxiv.org/pdf/2205.02824
  

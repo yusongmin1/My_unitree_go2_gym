@@ -55,13 +55,8 @@ class CTS:
                  schedule="fixed",
                  desired_kl=0.01,
                  teacher_env_ratio=0.75,
-                 sym_loss=False,
-                 sym_coef=1.0,
-                 frame_stack=None,
-                 obs_permutation=None,
-                 act_permutation=None,
-                 privileged_permutation=None,
-                 terrain_permutation=None,
+                 sym_augment=False,
+                 sym_height_grid=(17, 11),
                  device='cpu',
                  ):
 
@@ -104,19 +99,19 @@ class CTS:
         assert len(self.teacher_env_idxs) == self.teacher_num_envs, f"{len(self.teacher_env_idxs)=} != {self.teacher_num_envs=}"
         assert len(self.student_env_idxs) == self.student_num_envs, f"{len(self.student_env_idxs)=} != {self.student_num_envs=}"
 
-        # ===== 镜像对称损失（默认关闭）=====
-        self.sym_loss = sym_loss
-        self.sym_coef = sym_coef
-        if self.sym_loss:
-            from rsl_rl.utils.utils import build_sym_perm_matrix
-            self.sym_obs_P = build_sym_perm_matrix(obs_permutation, stack=1, device=self.device)
-            self.sym_act_P = build_sym_perm_matrix(act_permutation, stack=1, device=self.device)
-            fs = frame_stack if frame_stack else 1
-            self.sym_hist_P = build_sym_perm_matrix(obs_permutation, stack=fs, device=self.device)
-            self.sym_priv_P = build_sym_perm_matrix(privileged_permutation, stack=1, device=self.device)
+        # ===== 镜像对称数据扩充（每个 mini-batch 追加左右镜像样本）=====
+        self.sym_augment = sym_augment
+        self.sym_height_grid = tuple(sym_height_grid)
+        self.symmetry = None
 
     def init_storage(self, num_envs, num_transitions_per_env, actor_obs_shape, privileged_obs_shape,critic_obs_shape,history_shape, action_shape):
         self.storage = RolloutStorageCTS(num_envs, self.teacher_num_envs, num_transitions_per_env, actor_obs_shape,privileged_obs_shape,critic_obs_shape,history_shape,action_shape, self.device)
+        if self.sym_augment:
+            from rsl_rl.utils.symmetry import Go2CtsSymmetry
+            self.symmetry = Go2CtsSymmetry(
+                actor_obs_shape[0], privileged_obs_shape[0], critic_obs_shape[0], history_shape[0],
+                height_grid=self.sym_height_grid, device=self.device,
+            )
 
     def test_mode(self):
         self.model.test()
@@ -187,8 +182,15 @@ class CTS:
         mean_entropy_loss = 0
         mean_latent_loss = 0
         data = list(self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs))
-        teacher_samples = self.teacher_num_envs * self.storage.num_transitions_per_env // self.num_mini_batches
-        student_samples = self.student_num_envs * self.storage.num_transitions_per_env // self.num_mini_batches
+        orig_teacher_samples = self.teacher_num_envs * self.storage.num_transitions_per_env // self.num_mini_batches
+        orig_student_samples = self.student_num_envs * self.storage.num_transitions_per_env // self.num_mini_batches
+        teacher_samples, student_samples = orig_teacher_samples, orig_student_samples
+        original_mask = None
+        if self.symmetry is not None:
+            data = [self.symmetry.augment_batch(sample, orig_teacher_samples) for sample in data]
+            teacher_samples *= self.symmetry.num_aug
+            student_samples *= self.symmetry.num_aug
+            original_mask = self.symmetry.original_mask(orig_teacher_samples, orig_student_samples, self.device)
         for sample in data:
             (
                 obs_batch, privileged_obs_batch,critic_obs_batch, actions_batch, history_batch,
@@ -214,20 +216,20 @@ class CTS:
             mu_batch = results[2]
             sigma_batch = results[3]
             entropy_batch = results[4]
-            # 对称损失：teacher 段镜像前向（obs/priv 镜像 -> act -> mu 映射回原动作空间）
-            sym_loss_val = torch.tensor(0., device=self.device)
-            if self.sym_loss:
-                m_obs = obs_batch[:teacher_samples] @ self.sym_obs_P
-                m_priv = privileged_obs_batch[:teacher_samples] @ self.sym_priv_P
-                self.model.act(m_obs, m_priv, history_batch[:teacher_samples], True)
-                sym_loss_val = (mu_batch[:teacher_samples] - self.model.action_mean @ self.sym_act_P).pow(2).mean()
 
+            # KL / entropy are measured on original (non-mirrored) samples only
+            if original_mask is not None:
+                kl_mu, kl_sigma = mu_batch[original_mask], sigma_batch[original_mask]
+                kl_old_mu, kl_old_sigma = old_mu_batch[original_mask], old_sigma_batch[original_mask]
+                entropy_batch = entropy_batch[original_mask]
+            else:
+                kl_mu, kl_sigma, kl_old_mu, kl_old_sigma = mu_batch, sigma_batch, old_mu_batch, old_sigma_batch
 
             # KL
             if self.desired_kl != None and self.schedule == 'adaptive':
                 with torch.inference_mode():
                     kl = torch.sum(
-                        torch.log(sigma_batch / old_sigma_batch + 1.e-5) + (torch.square(old_sigma_batch) + torch.square(old_mu_batch - mu_batch)) / (2.0 * torch.square(sigma_batch)) - 0.5, axis=-1)
+                        torch.log(kl_sigma / kl_old_sigma + 1.e-5) + (torch.square(kl_old_sigma) + torch.square(kl_old_mu - kl_mu)) / (2.0 * torch.square(kl_sigma)) - 0.5, axis=-1)
                     kl_mean = torch.mean(kl)
 
                     if kl_mean > self.desired_kl * 2.0:
@@ -263,7 +265,7 @@ class CTS:
             # student_value_loss = value_losses[teacher_samples:].mean()
             # value_loss = teacher_value_loss  # + student_value_loss
 
-            loss = surrogate_loss + self.value_loss_coef * value_loss - self.entropy_coef * entropy_batch.mean() + self.sym_coef * sym_loss_val
+            loss = surrogate_loss + self.value_loss_coef * value_loss - self.entropy_coef * entropy_batch.mean()
 
             # Gradient step
             self.optimizer1.zero_grad()

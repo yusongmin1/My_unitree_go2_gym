@@ -30,7 +30,6 @@
 
 from .on_policy_runner import OnPolicyRunner
 from .dreamwaq_runner import DreamWaQRunner
-from .pie_runner import PIERunner
 from .on_policy_runner_cts import OnPolicyRunnerCTS
 
 # AMP runners need optional deps (e.g. pybullet_utils).

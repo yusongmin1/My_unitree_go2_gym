@@ -41,10 +41,9 @@ class Go2_Stand_Cfg_Yu( LeggedRobotCfg ):
         terrain_width = 8.
         num_rows= 10 # number of terrain rows (levels)
         num_cols = 20 # number of terrain cols (types)
-        # [smooth slope, rough slope, stairs up, stairs down, discrete,
-        #  single-gap, step-stone, stones-2rows, stones-1row, bridge, hurdle, ramp,
+        # [smooth slope, rough slope, stairs up, stairs down, discrete, flat,
         #  pure_rough(±3cm)]  remainder → corridor
-        terrain_proportions = [0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 1.0]
+        terrain_proportions = [0., 0., 0., 0., 0., 0., 1.0]
         rough_height = 0.03  # 最后一列 pure_rough: ±3cm
         add_roughness = False
         # trimesh only:
@@ -310,33 +309,6 @@ class Go2_Stand_PPO_Yu(LeggedRobotCfgPPO):
         desired_kl = 0.01
         max_grad_norm = 1.
         vae_kl_weight = 1.0
-        sym_loss = True
-        # 54 维 obs 镜像置换表（与 compute_observations 布局严格对齐）：
-        # [0:3]角速度: 轴向量 (-wx, wy, -wz) | [3:6]重力投影: 极向量 (gx, -gy, gz)
-        # [6:9]命令: (vx, -vy, -wyaw) | [9:21/21:33/33:45] dof_pos/vel/action: FL<->FR, RL<->RR, hip 取反
-        # [45:49]分腿sin(FL,FR,RL,RR) [49:53]cos(同序)：镜像 FL<->FR、RL<->RR 段内互换
-        # [53] stand_command 不变
-        obs_permutation = [-0.0001, 1, -2,            # ang_vel
-                           3, -4, 5,                   # gravity (gy 取反)
-                           6, -7, -8,                  # commands
-                           -12, 13, 14,                # dof_pos FL <- FR(hip取反)
-                           -9, 10, 11,                 # dof_pos FR <- FL
-                           -18, 19, 20,                # dof_pos RL <- RR
-                           -15, 16, 17,                # dof_pos RR <- RL
-                           -24, 25, 26,                # dof_vel FL <- FR
-                           -21, 22, 23,                # dof_vel FR <- FL
-                           -30, 31, 32,                # dof_vel RL <- RR
-                           -27, 28, 29,                # dof_vel RR <- RL
-                           -36, 37, 38,                # actions FL <- FR
-                           -33, 34, 35,                # actions FR <- FL
-                           -42, 43, 44,                # actions RL <- RR
-                           -39, 40, 41,                # actions RR <- RL
-                           46, 45, 48, 47,             # 分腿 sin：FL<->FR, RL<->RR
-                           50, 49, 52, 51,             # 分腿 cos：FL<->FR, RL<->RR
-                           53]                         # stand_command
-        act_permutation = [-3, 4, 5,-0.0001, 1, 2 , -9, 10, 11,-6, 7, 8,]#关节电机的对陈关系
-        frame_stack = 5  # obs_hist = 5 * 54，与 num_obs_hist 一致
-        sym_coef = 1.0
     class runner:
         policy_class_name = 'ActorCriticDreamWaQ'
         algorithm_class_name = 'PPO_DreamWaQ'

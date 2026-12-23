@@ -17,12 +17,11 @@ class Go2_AMP_Cts_Run_Cfg_Yu(Go2_AMP_Cts_Cfg_Yu):
     class terrain(Go2_AMP_Cts_Cfg_Yu.terrain):
         mesh_type = 'trimesh'
         curriculum = False
-        # 15 类 proportions，仅最后一格：纯粗糙地 ±rough_height
-        terrain_proportions = [0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 1.0]
+        # 7 类 proportions，仅最后一格：纯粗糙地 ±rough_height
+        terrain_proportions = [0., 0., 0., 0., 0., 0., 1.0]
         terrain_names = (
             "smooth_slope", "rough_slope", "stairs_down", "stairs_up", "obstacles",
-            "flat", "gap", "stones", "stones2", "stones1", "bridge", "hurdle", "ramp",
-            "stairs_half_a", "rough",
+            "flat", "rough",
         )
         rough_height = 0.03  # [m] ±3cm
         add_roughness = False

@@ -5,7 +5,6 @@
 # Fixes vs upstream:
 # - KL term uses mean over batch (sum explodes with large mini-batches)
 # - live_batch mask for terminal transitions
-# - optional symmetry loss retained for this repo
 
 import torch
 import torch.nn as nn
@@ -36,13 +35,6 @@ class PPO_DreamWaQ:
         device="cpu",
         vae_kl_weight=1.0,
         beta=None,
-        sym_loss=False,
-        sym_coef=1.0,
-        frame_stack=None,
-        obs_permutation=None,
-        act_permutation=None,
-        privileged_permutation=None,
-        terrain_permutation=None,
         vae_learning_rate=None,  # ignored: joint optimizer (DreamWaQ-main style)
         num_obs=None,  # optional override; else from actor_critic.num_obs
         **kwargs,
@@ -66,16 +58,6 @@ class PPO_DreamWaQ:
         self.storage = None
         self.optimizer = optim.Adam(self.actor_critic.parameters(), lr=learning_rate)
         self.transition = RolloutStorageDreamWaQ.Transition()
-
-        self.sym_loss = sym_loss
-        self.sym_coef = sym_coef
-        if self.sym_loss:
-            from rsl_rl.utils.utils import build_sym_perm_matrix
-
-            self.sym_obs_P = build_sym_perm_matrix(obs_permutation, stack=1, device=self.device)
-            self.sym_act_P = build_sym_perm_matrix(act_permutation, stack=1, device=self.device)
-            fs = frame_stack if frame_stack else 1
-            self.sym_hist_P = build_sym_perm_matrix(obs_permutation, stack=fs, device=self.device)
 
         self.clip_param = clip_param
         self.num_learning_epochs = num_learning_epochs
@@ -182,14 +164,6 @@ class PPO_DreamWaQ:
             entropy_batch = self.actor_critic.entropy
             mean_entropy_loss += entropy_batch.mean().item()
 
-            sym_loss_val = torch.tensor(0.0, device=self.device)
-            if self.sym_loss:
-                m_obs = obs_batch @ self.sym_obs_P
-                m_hist = obs_hist_batch @ self.sym_hist_P
-                code_m, _, _, _, _, _, _ = self.actor_critic.cenet_forward(m_hist)
-                mu_m = self.actor_critic.actor(torch.cat((code_m, m_obs), dim=-1))
-                sym_loss_val = (mu_batch - mu_m @ self.sym_act_P).pow(2).mean()
-
             if self.desired_kl is not None and self.schedule == "adaptive":
                 with torch.inference_mode():
                     kl = torch.sum(
@@ -253,7 +227,6 @@ class PPO_DreamWaQ:
                 + self.value_loss_coef * value_loss
                 - self.entropy_coef * entropy_batch.mean()
                 + autoenc_loss
-                + self.sym_coef * sym_loss_val
             )
 
             self.optimizer.zero_grad()

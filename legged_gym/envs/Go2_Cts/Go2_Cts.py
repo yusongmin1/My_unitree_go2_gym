@@ -1086,6 +1086,20 @@ class Go2_Cts_Robot(BaseTask):
         # Penalize motion at zero commands
         return torch.sum(torch.abs(self.dof_pos - self.default_dof_pos), dim=1)*(torch.norm(self.commands[:, :3], dim=1) < 0.1)
 
+    def _flat_terrain_mask(self):
+        """True for robots currently on the flat sub-terrain (rl_gym_cmd position lookup)."""
+        cmd = getattr(self, "rl_gym_cmd", None)
+        if cmd is None or "flat" not in cmd.terrain_names:
+            return torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        return cmd.current_terrain_ids == cmd._flat_category
+
+    def _reward_stand_still_flat(self):
+        # Penalize joint offsets from the default pose at zero command on flat terrain
+        # (go2_rl_lab joint_pos_penalty_l1 stand-still branch)
+        cmd_norm = torch.norm(self.commands[:, :2], dim=1) + torch.abs(self.commands[:, 2])
+        stand = (cmd_norm < self.cfg.rewards.stand_still_cmd_threshold) & self._flat_terrain_mask()
+        return torch.sum(torch.abs(self.dof_pos - self.default_dof_pos), dim=1) * stand.float()
+
     def _reward_feet_contact_forces(self):
         # penalize high contact forces
         return torch.sum((torch.norm(self.contact_forces[:, self.feet_indices, :], dim=-1) -  self.cfg.rewards.max_contact_force).clip(min=0.), dim=1)

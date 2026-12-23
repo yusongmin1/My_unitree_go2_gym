@@ -31,6 +31,5 @@
 from .actor_critic import ActorCritic
 from .actor_critic_recurrent import ActorCriticRecurrent
 from .actor_critic_dreamwaq import ActorCriticDreamWaQ
-from .actor_critic_pie import ActorCriticPIE
 from .actor_critic_cts import ActorCriticCTS
 from .vae import VAE

@@ -42,8 +42,6 @@ terrain_proportions = [0.15, 0.15, 0.25, 0.30, 0.10, 0.05]
 terrain_names = ("smooth_slope", "rough_slope", "stairs_down", "stairs_up", "obstacles", "flat")
 ```
 
-> `Go2_PIE` 仍使用更长的跑酷比例表；`make_terrain` 仅在 **恰好 6 类** 时把第 6 类当作平地，不会改动 PIE 的 parkour 索引。
-
 ## 各地形速度上限
 
 与全局课程取交集后得到实际采样区间：

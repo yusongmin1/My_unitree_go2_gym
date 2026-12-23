@@ -60,20 +60,14 @@ def play(args):
     # prepare environment
     env, _ = task_registry.make_env(name=args.task, args=args, env_cfg=env_cfg)
     obs_pack = env.get_observations()
-    # DreamWaQ: (obs, hist); PIE: (obs, hist, depth)
-    is_pie = isinstance(obs_pack, (tuple, list)) and len(obs_pack) == 3
-    if is_pie:
-        obs, obs_hist, depth = obs_pack
-    else:
-        obs, obs_hist = obs_pack
-        depth = None
+    obs, obs_hist = obs_pack
     # load policy
     train_cfg.runner.resume = True
     ppo_runner, train_cfg = task_registry.make_alg_runner(env=env, name=args.task, args=args, train_cfg=train_cfg)
     policy = ppo_runner.get_inference_policy(device=env.device)
     
     # export policy as a jit module (used to run it from C++)
-    if EXPORT_POLICY and not is_pie:
+    if EXPORT_POLICY:
         path = os.path.join(LEGGED_GYM_ROOT_DIR, 'logs', train_cfg.runner.experiment_name, 'exported', 'policies')
         export_policy_as_dwaq(ppo_runner.alg.actor_critic,path)
         print('Exported policy as jit script to: ', path)
@@ -92,17 +86,11 @@ def play(args):
         env.commands[:, 0]=1.0
         env.commands[:, 1]=0.
         env.commands[:, 2]=0.0
-        if is_pie:
-            actions = policy(obs.detach(), obs_hist.detach(), depth.detach())
-        else:
-            actions = policy(obs.detach(), obs_hist.detach())
-        # DreamWaQ: 7-tuple; PIE: 8-tuple (obs, priv, hist, depth, targets, rew, reset, extras)
+        actions = policy(obs.detach(), obs_hist.detach())
+        # DreamWaQ: 7-tuple
         # AMP DreamWaQ: 9-tuple
         step_out = env.step(actions.detach())
-        if is_pie:
-            obs, _, obs_hist, depth, _, rews, dones, infos = step_out
-        else:
-            obs, _, _, obs_hist, rews, dones, infos = step_out[:7]
+        obs, _, _, obs_hist, rews, dones, infos = step_out[:7]
         if RECORD_FRAMES:
             if i % 2:
                 filename = os.path.join(LEGGED_GYM_ROOT_DIR, 'logs', train_cfg.runner.experiment_name, 'exported', 'frames', f"{img_idx}.png")

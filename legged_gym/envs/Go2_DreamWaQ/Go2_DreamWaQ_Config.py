@@ -174,8 +174,10 @@ class Go2_DreamWaQ_Cfg_Yu( LeggedRobotCfg ):
             # feet_slip = -0.2
             feet_regulation = -0.05
             joint_power=-2e-5
+            stand_still_flat = -0.5  # flat 地形零指令时关节偏离默认姿态 L1 惩罚
         only_positive_rewards = False # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
+        stand_still_cmd_threshold = 0.1  # |v_xy| + |w_z| 低于该值视为静止指令
         base_height_target = 0.38
         max_contact_force = 120. # forces above this value are penalized
         clearance_height_target = -0.20
@@ -249,14 +251,6 @@ class Go2_DreamWaQ_PPO_Yu(LeggedRobotCfgPPO):
         gamma = 0.99
         lam = 0.95
         desired_kl = 0.01
-
-        # ===== 镜像对称损失（默认关闭；置 True 启用，置换表与 obs 布局逐位对齐）=====
-        sym_loss = False
-        sym_coef = 1.0
-        # DWQ：obs_hist 为 5 帧×45，算法按 frame_stack=5 自动堆叠置换
-        frame_stack = 5
-        obs_permutation = [0.0001, -1, 2, -3, 4, -5, 6, -7, 8, -12, 13, 14, -9, 10, 11, -18, 19, 20, -15, 16, 17, -24, 25, 26, -21, 22, 23, -30, 31, 32, -27, 28, 29, -36, 37, 38, -33, 34, 35, -42, 43, 44, -39, 40, 41]
-        act_permutation = [-3, 4, 5, -0.0001, 1, 2, -9, 10, 11, -6, 7, 8]
 
         max_grad_norm = 1.
     class runner:

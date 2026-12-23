@@ -245,16 +245,7 @@ class Go2_Trot_PPO_Yu(LeggedRobotCfgPPO):
         lam = 0.95
         desired_kl = 0.01
         max_grad_norm = 1.
-        sym_loss = True
-        obs_permutation = [-0.0001, -1, 2, -3, -4,
-                           -5,6,-7,-8,9,-10,
-                       -14,15,16,-11,12,13,-20,21,22,-17,18,19,
-                       -26,27,28,-23,24,25,-32,33,34,-29,30,31,
-                       -38,39,40,-35,36,37,-44,45,46,-41,42,43]
 
-        act_permutation = [ -3, 4, 5, -0.0001, 1, 2, -9, 10, 11,-6, 7, 8,]#关节电机的对陈关系
-        frame_stack = 10
-        sym_coef = 1.0
     class runner:
         policy_class_name = 'ActorCritic'
         algorithm_class_name = 'PPO'
