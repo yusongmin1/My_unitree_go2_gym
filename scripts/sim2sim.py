@@ -20,7 +20,7 @@ MODES = ("QUAD", "REAR", "FRONT")
 
 class Sim2simCfg:
     class sim_config:
-        mujoco_model_path = str(Path(__file__).resolve().parent / "go2_stand/xmls/scene_go2.xml")
+        mujoco_model_path = str(Path(__file__).resolve().parents[1] / "go2_stand/xmls/scene_go2.xml")
         dt = .005
         decimation = 4
         deadzone = .12

@@ -10,13 +10,13 @@
 
 ## 使用已训练模型
 
-在本机项目目录执行以下命令。其他环境先按 [README](README.md) 安装项目并将权重放回对应路径。使用单张 CUDA 显卡。
+在项目根目录执行以下命令。其他环境先按 [README](../README.md) 安装项目并将权重放回对应路径。使用单张 CUDA 显卡。
 
 ```bash
 cd "/home/zju/Documents/ChatGPT/New project/go2_stand"
-.venv/bin/python agile.py play RJ --set
-.venv/bin/python agile.py play RB --set
-.venv/bin/python agile.py play RS --set
+.venv/bin/python scripts/agile.py play RJ --set
+.venv/bin/python scripts/agile.py play RB --set
+.venv/bin/python scripts/agile.py play RS --set
 ```
 
 每次运行一条。在终端给出的 Viser 地址打开场景，在 Go2 面板设置 vx，建议从 0.5 m/s 开始。等步态稳定后点击 Trigger。RS 可先勾选 Mirror RS。动作结束前重复触发会被忽略。勾选 Auto commands 可随机切换。手动操作时先关闭它。高度滑块控制目标质心高度，当前轨迹只覆盖有限高度，无法保证命中任意设定。
@@ -36,8 +36,8 @@ cd "/home/zju/Documents/ChatGPT/New project/go2_stand"
 ```bash
 .venv/bin/python -m unittest -v test_agile test_task test_controls
 for skill in RJ RB RS; do
-  ./train_agile.sh "$skill" --env.scene.num-envs 2048 --agent.max-iterations 250
-  .venv/bin/python agile.py benchmark "$skill" --envs 128 --steps 750 --batch 192 --updates 1200
+  scripts/train_agile.sh "$skill" --env.scene.num-envs 2048 --agent.max-iterations 250
+  .venv/bin/python scripts/agile.py benchmark "$skill" --envs 128 --steps 750 --batch 192 --updates 1200
 done
 ```
 
@@ -45,10 +45,10 @@ done
 
 ```bash
 # 也可以拆开执行
-.venv/bin/python agile.py fit RS --envs 128 --steps 750 --seed 74 --batch 192 --updates 1200
-.venv/bin/python agile.py eval RS --envs 128
-.venv/bin/python agile.py eval RS --set --envs 128 --mirror
-MUJOCO_GL=egl .venv/bin/python agile.py eval RJ --set --envs 1 --video logs/agile/jump.mp4
+.venv/bin/python scripts/agile.py fit RS --envs 128 --steps 750 --seed 74 --batch 192 --updates 1200
+.venv/bin/python scripts/agile.py eval RS --envs 128
+.venv/bin/python scripts/agile.py eval RS --set --envs 128 --mirror
+MUJOCO_GL=egl .venv/bin/python scripts/agile.py eval RJ --set --envs 1 --video logs/agile/jump.mp4
 ```
 
 ## 本机仿真结果
@@ -76,4 +76,4 @@ MUJOCO_GL=egl .venv/bin/python agile.py eval RJ --set --envs 1 --video logs/agil
 - 训练使用与站立任务相同的域随机化：电机 Kp、Kd 和力矩 ±10%，机身质量 ±1 kg，腿部质量 ±10%，足端摩擦 0.3 到 1.2，编码器偏置 ±0.01 rad，质心偏移 ±2.5 cm，0 到 15 ms 执行器延迟，每 4 到 6 秒随机推一次。摩擦和延迟在前 3000 轮从标称值线性放宽到满范围。策略观测的角速度、重力、关节位置和速度加均匀噪声。AMP 判别器和 critic 读不加噪的副本。
 - 起跳到最高点后的残差系数下限为 0.6（`--env.commands.cmd.residual-floor`）。原来 0.035 时这段约 1.1 秒基本是开环回放，开全部随机化后空翻 79% 摔倒且训练不收敛。
 - 任务奖励参考论文表 I，并增加参考姿态跟踪、关节限位与摔倒惩罚。采用速度和高度课程。没有实现 Cyberdog2 力矩课程、独立起身控制器或论文的全部基线。摔倒会结束回合。
-- `pd_offsets.npz` 保存分段样条搜索得到的 PD 目标修正。RB 教师训练时使用静止起步校准，随后针对小跑起步再优化，SET 采样和评测使用优化后的修正。当前复训默认从已改进的修正开始，结果可能有差别。可选执行 `OPENBLAS_NUM_THREADS=1 .venv/bin/python calibrate_agile.py`，用 SciPy 和原生 MuJoCo 重新校准到 `logs/agile/pd_offsets.npz`，保留打包数据。加 `--from-scratch` 也会重新搜索静止起步后空翻。
+- `pd_offsets.npz` 保存分段样条搜索得到的 PD 目标修正。RB 教师训练时使用静止起步校准，随后针对小跑起步再优化，SET 采样和评测使用优化后的修正。当前复训默认从已改进的修正开始，结果可能有差别。可选执行 `OPENBLAS_NUM_THREADS=1 .venv/bin/python scripts/calibrate_agile.py`，用 SciPy 和原生 MuJoCo 重新校准到 `logs/agile/pd_offsets.npz`，保留打包数据。加 `--from-scratch` 也会重新搜索静止起步后空翻。

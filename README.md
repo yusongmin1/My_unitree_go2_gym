@@ -1,13 +1,39 @@
 # Go2 四足、后腿和前腿切换
 
-新增的 [Go2 SET 跳远、后空翻和侧空翻任务](AGILE.md) 有独立的训练、交互和评测入口。
+新增的 [Go2 SET 跳远、后空翻和侧空翻任务](docs/AGILE.md) 有独立的训练、交互和评测入口。
 
 mjlab 任务名为 `Mjlab-Stand-Switch-Unitree-Go2`。在同一回合中，一套 PPO 策略控制 12 个关节，可从四足站立切换为后腿或前腿支撑，再切回四足。直接在两种双足模式间切换时，参考姿态会经过四足。有速度指令时各模式都持续踏步；四足零速时静止站立，双足零速时原地踏步。任务在平地仿真中运行，尚未做实机验证。
+
+## 目录结构
+
+```text
+go2_stand/
+├── go2_stand/          任务包：环境、奖励、指令、参考轨迹、HIM 和 SET 模块，以及机器人 XML 和参考动作数据
+├── scripts/            训练、回放、评估、导出和 Sim2Sim 入口，均在项目根目录运行
+├── tests/              CPU 单元测试，不编译 Warp 内核
+├── docs/               专题文档：HIM.md、AGILE.md
+├── logs/               训练日志、检查点和评估结果（不入库）
+└── pyproject.toml
+```
+
+| 入口 | 作用 |
+|---|---|
+| `scripts/train.sh` | 训练站立切换任务，`--him` 训练 HIM 版本 |
+| `scripts/train_agile.sh` | 训练 SET 特技任务（RJ、RB、RS） |
+| `scripts/status.sh` | 查看 `logs/train.log` 中后台训练的进度 |
+| `scripts/play.py` | Viser 回放并导出 ONNX |
+| `scripts/export.py` | 导出 TorchScript 和 ONNX，由 `play.py` 调用 |
+| `scripts/evaluate.py` | 仿真评估模式切换 |
+| `scripts/eval_velocity_grid.py` | 速度跟踪 RMSE 热力图 |
+| `scripts/sim2sim.sh`、`scripts/sim2sim.py` | 原生 MuJoCo Sim2Sim，手柄或键盘控制 |
+| `scripts/agile.py`、`scripts/calibrate_agile.py` | SET 特技的两阶段训练、评测和 PD 修正校准，见 [AGILE.md](docs/AGILE.md) |
+
+所有脚本都从项目根目录取相对路径，可在任意目录调用，`.sh` 会自动切换到根目录。
 
 ## 安装
 
 ```bash
-cd "/home/zju/Documents/ChatGPT/New project/go2_stand"
+cd go2_stand
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install -e .
 ```
@@ -17,20 +43,20 @@ python3 -m venv --system-site-packages .venv
 ## 训练
 
 ```bash
-./train.sh            # 从头训练
-./train.sh --resume   # 续训，自动加载本任务最新的模型
-./train.sh --him      # HIM（HIMLoco 混合内部模型）版本，可加 --resume
+scripts/train.sh            # 从头训练
+scripts/train.sh --resume   # 续训，自动加载本任务最新的模型
+scripts/train.sh --him      # HIM（HIMLoco 混合内部模型）版本，可加 --resume
 ```
 
 模型保存在 `logs/rsl_rl/go2_stand_proprio/<时间>/model_*.pt`，HIM 版本保存在 `logs/rsl_rl/go2_stand_him/`。
 
-HIM 版本（`go2_stand/him.py`）：估计器输入 5 帧历史加当前帧（6 × 51），输出 3 维速度估计（水平航向系 vx、vy 和竖直速度）和 16 维单位潜变量；策略输入为当前帧加速度估计和潜变量（70 维）。估计器用独立的 Adam（学习率 1e-3）训练，损失为速度回归加 32 个原型的交换对比损失，PPO 梯度不经过估计器。Critic 与原任务相同。网络、电机惯量、随机化、Sim2Sim 和结果见 [HIM.md](HIM.md)。
+HIM 版本（`go2_stand/him.py`）：估计器输入 5 帧历史加当前帧（6 × 51），输出 3 维速度估计（水平航向系 vx、vy 和竖直速度）和 16 维单位潜变量；策略输入为当前帧加速度估计和潜变量（70 维）。估计器用独立的 Adam（学习率 1e-3）训练，损失为速度回归加 32 个原型的交换对比损失，PPO 梯度不经过估计器。Critic 与原任务相同。网络、电机惯量、随机化、Sim2Sim 和结果见 [HIM.md](docs/HIM.md)。
 
 ## Play
 
 ```bash
-.venv/bin/python play.py
-.venv/bin/python play.py --him   # HIM 版本，ONNX 输入为 6 帧历史展平后的 306 维（旧帧在前）
+.venv/bin/python scripts/play.py
+.venv/bin/python scripts/play.py --him   # HIM 版本，ONNX 输入为 6 帧历史展平后的 306 维（旧帧在前）
 ```
 
 自动加载最新模型，并把 ONNX 导出到该模型目录下的 `export/policy.onnx`。用 `--checkpoint 路径` 指定模型，用 `--onnx-output 路径` 指定 ONNX 输出位置。在 Viser 的 Commands → Go2 command 中选择支撑模式并拖动速度滑块，选 Auto 恢复自动采样。
@@ -40,8 +66,16 @@ HIM 版本（`go2_stand/him.py`）：估计器输入 5 帧历史加当前帧（6
 ## 评估与监控
 
 ```bash
-.venv/bin/python evaluate.py
+.venv/bin/python scripts/evaluate.py
 .venv/bin/python -m tensorboard.main --logdir logs/rsl_rl/go2_stand_proprio
+```
+
+## 测试
+
+CPU 单元测试，不需要 GPU，在项目根目录逐个运行：
+
+```bash
+for t in tests/test_*.py; do .venv/bin/python "$t"; done
 ```
 
 ## 指令与策略
@@ -114,7 +148,7 @@ Critic 共 62 维，在这 51 维之后追加 3 维实际平面速度与世界�
 ## Sim2Sim 与手柄
 
 ```bash
-./sim2sim.sh
+scripts/sim2sim.sh
 ```
 
 Sim2Sim 直接加载 `go2_stand/xmls/scene_go2.xml`，使用 MuJoCo 位置执行器和 CPU PyTorch 推理，pygame 读取手柄、pynput 读取键盘，依赖已随安装一起装好。
@@ -138,20 +172,20 @@ Sim2Sim 直接加载 `go2_stand/xmls/scene_go2.xml`，使用 MuJoCo 位置执行
 
 ```bash
 # 固定某个训练模型
-./sim2sim.sh 
-./sim2sim.sh --him   # HIM 版本，自动维护 6 帧历史
+scripts/sim2sim.sh --checkpoint logs/rsl_rl/go2_stand_proprio/<时间>/model_<轮次>.pt
+scripts/sim2sim.sh --him   # HIM 版本，自动维护 6 帧历史
 ```
 ## 速度跟踪 RMSE 热力图
 
-在项目目录运行 `eval_velocity_grid.py`。默认使用 mjlab 的 GPU 并行仿真和最近的 51 维策略检查点，无需手柄或显示器。结果保存在 `logs/velocity_grid/`。重复运行会覆盖同名文件，比较不同模型时请用 `--out` 分开保存。
+在项目根目录运行 `scripts/eval_velocity_grid.py`。默认使用 mjlab 的 GPU 并行仿真和最近的 51 维策略检查点，无需手柄或显示器。结果保存在 `logs/velocity_grid/`。重复运行会覆盖同名文件，比较不同模型时请用 `--out` 分开保存。
 
 ```bash
 # 训练范围，三种步态共 6 张热力图
-.venv/bin/python eval_velocity_grid.py
-.venv/bin/python eval_velocity_grid.py --him   # HIM 版本，保存到 logs/velocity_grid_him/
+.venv/bin/python scripts/eval_velocity_grid.py
+.venv/bin/python scripts/eval_velocity_grid.py --him   # HIM 版本，保存到 logs/velocity_grid_him/
 ```
 
-HIM 版本的更多命令和结果见 [HIM.md](HIM.md#速度跟踪-rmse-热力图)。
+HIM 版本的更多命令和结果见 [HIM.md](docs/HIM.md#速度跟踪-rmse-热力图)。
 
 
 
@@ -163,7 +197,7 @@ HIM 版本的更多命令和结果见 [HIM.md](HIM.md#速度跟踪-rmse-热力�
 
 ### 速度跟踪误差和训练日志
 
-终端按 `Episode_Reward`、`Episode_Termination`、`Episode_Metrics` 分组显示，组内按名称排序。TensorBoard 和 `./status.sh` 均可查看以下两项，越小越好。
+终端按 `Episode_Reward`、`Episode_Termination`、`Episode_Metrics` 分组显示，组内按名称排序。TensorBoard 和 `scripts/status.sh` 均可查看以下两项，越小越好。
 
 | 指标 | 每步误差 | 单位 |
 |---|---|---|

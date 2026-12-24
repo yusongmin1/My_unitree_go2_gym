@@ -1,3 +1,5 @@
+from pathlib import Path
+import sys
 from types import SimpleNamespace
 import unittest
 import mujoco
@@ -7,6 +9,8 @@ from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
 from go2_stand import TASK, LEGS
 from go2_stand.agile_data import ROOT, CLIPS, TASKS, OBS_DIM, expert_pairs, read
 from go2_stand.estimator import SET, History, valid_starts
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 
 class TestAgile(unittest.TestCase):

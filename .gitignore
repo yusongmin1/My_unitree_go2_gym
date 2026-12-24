@@ -6,3 +6,4 @@ logs/
 *.log
 *.pid
 .pytest_cache/
+MUJOCO_LOG.TXT

@@ -39,7 +39,7 @@ def latest(skill):
     root = Path("logs/rsl_rl") / f"go2_set_{skill.lower()}"
     paths = list(root.glob("*/model_*.pt"))
     if not paths:
-        raise FileNotFoundError(f"No teacher under {root}. Run ./train_agile.sh {skill}")
+        raise FileNotFoundError(f"No teacher under {root}. Run scripts/train_agile.sh {skill}")
     return max(paths, key=lambda p: (p.parent.name, int(p.stem.split("_")[-1])))
 
 

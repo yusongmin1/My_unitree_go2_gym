@@ -5,31 +5,31 @@
 ## 使用
 
 ```bash
-./train.sh --him --env.scene.num-envs 4096 --agent.max-iterations 20000
-./train.sh --him --resume        # 续训最新模型
-.venv/bin/python play.py --him   # Viser 回放，导出 ONNX
-./sim2sim.sh --him               # 原生 MuJoCo Sim2Sim，手柄或键盘控制
+scripts/train.sh --him --env.scene.num-envs 4096 --agent.max-iterations 20000
+scripts/train.sh --him --resume        # 续训最新模型
+.venv/bin/python scripts/play.py --him   # Viser 回放，导出 ONNX
+scripts/sim2sim.sh --him               # 原生 MuJoCo Sim2Sim，手柄或键盘控制
 ```
 
 均默认加载 `logs/rsl_rl/go2_stand_him` 下最新的模型，用 `--checkpoint 路径` 指定。加载时会检查模型类型，HIM 模型不加 `--him` 或普通模型加了 `--him` 都会报错。
 
 ## 速度跟踪 RMSE 热力图
 
-`eval_velocity_grid.py` 加 `--him` 即可测 HIM 模型。默认结果写入 `logs/velocity_grid_him/`，不覆盖普通版本的 `logs/velocity_grid/`。其余参数、文件命名和统计方式与 [README](README.md#速度跟踪-rmse-热力图) 相同。
+`scripts/eval_velocity_grid.py` 加 `--him` 即可测 HIM 模型。默认结果写入 `logs/velocity_grid_him/`，不覆盖普通版本的 `logs/velocity_grid/`。其余参数、文件命名和统计方式与 [README](../README.md#速度跟踪-rmse-热力图) 相同。
 
 ```bash
 # mjlab GPU 并行，三种步态共 6 张热力图，约 10 秒
-.venv/bin/python eval_velocity_grid.py --him
+.venv/bin/python scripts/eval_velocity_grid.py --him
 
 # 固定检查点
-.venv/bin/python eval_velocity_grid.py --him \
+.venv/bin/python scripts/eval_velocity_grid.py --him \
   --checkpoint logs/rsl_rl/go2_stand_him/2026-12-23_20-16-03/model_19999.pt
 
 # 按参考图范围测试，单独保存
-.venv/bin/python eval_velocity_grid.py --him --reference-range --out logs/velocity_grid_him_reference
+.venv/bin/python scripts/eval_velocity_grid.py --him --reference-range --out logs/velocity_grid_him_reference
 
 # CPU 原生 MuJoCo 逐格测试，每格开始时用第一帧填满 6 帧历史
-.venv/bin/python eval_velocity_grid.py --him --device cpu --gaits quad --step 0.2 --out logs/grid_cpu_him
+.venv/bin/python scripts/eval_velocity_grid.py --him --device cpu --gaits quad --step 0.2 --out logs/grid_cpu_him
 ```
 
 `model_19999.pt` 的 GPU 默认网格结果如下，所有格点均未跌倒。四足范围为 vx ±1.0 m/s、yaw ±1.0 rad/s，前腿和后腿支撑为 vx ±0.55 m/s、yaw ±0.8 rad/s，步长 0.05。

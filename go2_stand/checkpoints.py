@@ -14,7 +14,7 @@ def resolve_checkpoint(path=None, him=False):
                        key=lambda p: (p.parent.name, int(p.stem.split("_")[-1])),
                        reverse=True)
         if not files:
-            raise FileNotFoundError(f"No checkpoint under {runs}. Run ./train.sh{' --him' if him else ''} first.")
+            raise FileNotFoundError(f"No checkpoint under {runs}. Run scripts/train.sh{' --him' if him else ''} first.")
     else:
         files = [Path(path)]
     for candidate in files:

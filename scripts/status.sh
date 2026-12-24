@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -eu
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 log=logs/train.log
 if [[ -s logs/train.pid ]]; then
     echo "PID $(cat logs/train.pid)"

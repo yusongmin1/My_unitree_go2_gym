@@ -1,4 +1,6 @@
 """Fast CPU checks of the task contract, without compiling Warp kernels."""
+from pathlib import Path
+import sys
 from types import SimpleNamespace
 import math
 import unittest
@@ -8,6 +10,8 @@ from mjlab.tasks.registry import load_env_cfg
 from go2_stand import TASK, LEGS, ACTOR_DIM, EXPERIMENT
 from go2_stand.robot import spec
 from go2_stand.objectives import twist, gravity_error, hip_deviation, contacts
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 
 class TestSwitch(unittest.TestCase):
