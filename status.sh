@@ -7,9 +7,9 @@ if [[ -s logs/train.pid ]]; then
     ps -p "$(cat logs/train.pid)" -o pid,etime,comm || true
 fi
 head -n 2 "$log"
-tail -n 72 "$log" | awk '
+tail -n 150 "$log" | awk '
     /Learning iteration/ {last=current; current=""}
-    /Learning iteration|Total steps:|Steps per second|Mean reward:|Mean episode length:|support_steps:|hip_abs_deg:|hip_peak_deg:|ETA:/ {current=current $0 "\n"}
+    /Learning iteration|Total steps:|Steps per second|Mean reward:|Mean episode length:|Episode_Metrics|ETA:/ {current=current $0 "\n"}
     END {printf "%s", (current ~ /ETA:/ ? current : last)}'
 run=$(sed -n '2s/.*directory: //p' "$log")
 if [[ -d "$run" ]]; then

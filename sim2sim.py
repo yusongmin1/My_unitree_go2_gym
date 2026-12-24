@@ -1,187 +1,267 @@
-"""Play a Go2 mjlab checkpoint in native CPU MuJoCo with a gamepad or keyboard."""
+"""Deploy-style native MuJoCo Sim2Sim for the Go2 stand-switch policy."""
 import argparse
 import os
 from pathlib import Path
-import re
 import time
-from types import SimpleNamespace
 
 os.environ.setdefault("MUJOCO_GL", "glfw")
-import glfw
-import mujoco as mj
+import mujoco
+import mujoco.viewer
 import numpy as np
 import torch
-from mjlab.scene import Scene
-from rsl_rl.models import MLPModel
-from tensordict import TensorDict
 
-from go2_stand import LEGS, ACTOR_DIM
+from go2_stand import ACTOR_DIM, LEGS
 from go2_stand.checkpoints import resolve_checkpoint
-from go2_stand.config import make_env, make_runner
-from go2_stand.controls import Controls, read_pad, run_window
+from go2_stand.controls import Controls, InputReader, draw_arrows
+from go2_stand.motion import CALF_ARMATURE, HIP_ARMATURE, MODE_SPEED, OMEGA, Motion
 
 MODES = ("QUAD", "REAR", "FRONT")
 
 
-def load_policy(path):
-    cfg = make_runner()
-    a = cfg.actor
-    actor = MLPModel(TensorDict({"actor": torch.zeros(1, ACTOR_DIM)}, batch_size=[1]),
-                     cfg.obs_groups, "actor", 12, hidden_dims=a.hidden_dims,
-                     activation=a.activation, obs_normalization=a.obs_normalization,
-                     distribution_cfg=a.distribution_cfg.copy())
-    candidate, state = resolve_checkpoint(path)
-    actor.load_state_dict(state, strict=True)
-    print(f"Loaded {candidate}")
-    return actor.eval().as_jit().eval(), cfg.clip_actions, candidate
+class Sim2simCfg:
+    class sim_config:
+        mujoco_model_path = str(Path(__file__).resolve().parent / "go2_stand/xmls/scene_go2.xml")
+        dt = .005
+        decimation = 4
+        deadzone = .12
+        gears = (.5, 1.)
+
+    class robot_config:
+        kps = np.tile([HIP_ARMATURE * OMEGA**2, HIP_ARMATURE * OMEGA**2,
+                       CALF_ARMATURE * OMEGA**2], 4)
+        kds = np.tile([4 * HIP_ARMATURE * OMEGA, 4 * HIP_ARMATURE * OMEGA,
+                       4 * CALF_ARMATURE * OMEGA], 4)
+        tau_limit = np.tile([23.7, 23.7, 35.5], 4)
+        default_dof_pos = np.tile([0., .82, -1.64], 4)
+        action_scale = np.tile([.055, .38, .35], 4)
+        clip_actions = 3.
+        max_speed = np.array(MODE_SPEED)
+        init_height = .3141
 
 
-class NativeGo2:
-    """Only scene construction and reference generation use the mjlab task config."""
+class Command(Motion):
+    """Single-env command term matching the training SwitchCommand contract."""
 
-    def __init__(self, checkpoint=None):
-        self.policy, self.clip, self.checkpoint = load_policy(checkpoint)
-        cfg = make_env(play=True)
-        scene = Scene(cfg.scene, device="cpu")
-        m = self.model = scene.compile()
-        cfg.sim.mujoco.apply(m)
-        self.data = mj.MjData(m)
-        self.decimation = cfg.decimation
-        self.dt = self.decimation * m.opt.timestep
-        # SwitchCommand uses the scene's ordered foot sites, phase and pose table.
-        context = SimpleNamespace(scene=scene, device="cpu", num_envs=1, common_step_counter=0)
-        self.term = cfg.commands["cmd"].build(context)
-        self.max_speed = np.array(self.term.cfg.max_speed)
-        self.names = [f"{leg}_{joint}_joint" for leg in LEGS for joint in ("hip","thigh","calf")]
-        ids = [m.joint("robot/" + n).id for n in self.names]
-        self.qidx, self.vidx = m.jnt_qposadr[ids], m.jnt_dofadr[ids]
-        # The XML actuators group calves at the end. Policy outputs use joint order.
-        self.order = [ids.index(j) for j in m.actuator_trnid[:, 0]]
-        if sorted(self.order) != list(range(12)):
-            raise ValueError("Unexpected Go2 actuator layout")
-        scale = cfg.actions["residual"].scale
-        self.scale = np.array([next(v for pat, v in scale.items() if re.fullmatch(pat, n))
-                               for n in self.names])
-        self.gyro = m.sensor("robot/imu_ang_vel").adr[0]
-        self.feet = [m.sensor(f"feet_{leg}_foot_collision_found").adr[0] for leg in LEGS]
-        self.body_contacts = [m.sensor(i).adr[0] for i in range(m.nsensor)
-                              if m.sensor(i).name.startswith("body_ground_")
-                              and m.sensor(i).name.endswith("_found")]
-        self.root = m.body("robot/base_link").id
-        self.default = m.key_qpos[0, self.qidx].copy()
-        self.reset()
+    def __init__(self):
+        self.device = "cpu"
+        self.buf = torch.zeros(1, 9)
+        self.phase = torch.zeros(1)
+        self.init_motion()
+
+    def set_command(self, mode, vx=0., vy=0., wz=0.):
+        if mode not in (0, 1, 2) or not np.isfinite([vx, vy, wz]).all():
+            raise ValueError("Expected mode 0/1/2 and finite velocities")
+        self.buf[0, :3] = torch.tensor([vx, vy, wz])
+        self.buf[0, 3:6] = 0.
+        self.buf[0, 3 + mode] = 1.
+        self._update_command()
+
+    def compute(self, dt):
+        self.advance(dt)
+        self._update_command()
+
+
+class HistoryPolicy:
+    """HIM actor on a frame-major history, oldest first, backfilled on reset like mjlab."""
+
+    def __init__(self, state):
+        from go2_stand.him import deterministic_policy
+        self.network = deterministic_policy(state)
+        self.frames = None
 
     def reset(self):
-        mj.mj_resetDataKeyframe(self.model, self.data, 0)
-        self.data.ctrl[:] = self.default[self.order]
-        mj.mj_forward(self.model, self.data)
-        self.last = np.zeros(12, dtype=np.float32)
-        self.term.buf.zero_()
-        self.term.phase.zero_()
-        self.term.set_command(0)
-        self.term.compute(0.)
-        self.mode = 0
+        self.frames = None
 
-    def twist(self):
-        d = self.data
-        R = d.xmat[self.root].reshape(3, 3)
-        lx, ly = R[:2, 1] / max(np.linalg.norm(R[:2, 1]), 1e-8)
-        vx, vy = d.qvel[:2]
-        return np.array([vx*ly - vy*lx, vx*lx + vy*ly, R[2] @ d.qvel[3:6]])
-
-    def observe(self):
-        d = self.data
-        gravity = -d.xmat[self.root, 6:9]
-        # The body-frame gyro is a raw IMU measurement. twist() is for diagnostics only.
-        return np.concatenate((self.term.command[0].numpy(), d.sensordata[self.gyro:self.gyro+3],
-                               gravity, d.qpos[self.qidx] - self.default,
-                               d.qvel[self.vidx] * .05, self.last)).astype(np.float32)
-
-    @torch.no_grad()
-    def step(self, mode, velocity):
-        self.mode = mode
-        self.term.set_command(mode, *np.clip(velocity, -self.max_speed, self.max_speed))
-        obs = torch.from_numpy(self.observe()).unsqueeze(0)
-        action = self.policy(obs).clamp(-self.clip, self.clip)[0].numpy()
-        target = self.term.reference()[0].numpy() + self.scale * action
-        if not np.isfinite(target).all():
-            raise FloatingPointError("Non-finite policy output")
-        self.last = action
-        self.data.ctrl[:] = target[self.order]
-        mj.mj_step(self.model, self.data, nstep=self.decimation)
-        mj.mj_forward(self.model, self.data)
-        self.term.compute(self.dt)
-
-    def fallen(self):
-        d = self.data
-        gravity = -d.xmat[self.root, 6:9]
-        return (d.qpos[2] < .16 or gravity[2] > .5 or abs(gravity[1]) > .88
-                or (d.sensordata[self.body_contacts] > 0).any())
+    def __call__(self, obs):
+        if self.frames is None:
+            self.frames = obs.repeat(1, self.network.history, 1)
+        else:
+            self.frames = torch.cat((self.frames[:, 1:], obs[:, None]), 1)
+        return self.network(self.frames.flatten(1))
 
 
-def smoke_test(sim):
-    """Run both switch directions at rest and in motion without resetting mid-trial."""
-    for sequence in [(0, 1, 2, 0), (0, 2, 1, 0)]:
-        for speed in [(0., 0., 0.), (.18, .05, .2)]:
-            sim.reset()
-            print(f"sequence={sequence}  command={speed}")
-            for mode, seconds in zip(sequence, (2., 4., 4., 4.)):
-                velocities, states, hips = [], [], []
-                for i in range(round(seconds / sim.dt)):
-                    sim.step(mode, speed)
-                    if sim.fallen():
-                        raise RuntimeError(f"Fall at {sim.data.time:.2f} s, target {MODES[mode]}")
-                    if (i+1)*sim.dt > seconds-1.5:
-                        velocities.append(sim.twist())
-                        hips.append(np.rad2deg(sim.data.qpos[sim.qidx[::3]]))
-                        states.append(sim.data.sensordata[sim.feet] > 0)
-                contacts = np.asarray(states)
-                active = np.array(((1,1,1,1),(0,0,1,1),(1,1,0,0))[mode], dtype=bool)
-                valid = contacts[:, active].any(1) & ~contacts[:, ~active].any(1)
-                strikes = (~contacts[:-1] & contacts[1:]).sum(0)
-                active_hips = np.abs(np.array(hips)[:, active])
-                print(f"  {MODES[mode]:5}  mean velocity {np.mean(velocities, 0).round(3)}"
-                      f"  support {valid.mean():.1%}  touchdowns {strikes}"
-                      f"  |hip| mean/p95 (active, deg) {active_hips.mean():.2f}/"
-                      f"{np.percentile(active_hips, 95):.2f}")
-                if valid.mean() < .9 or (strikes[active] < 1).any():
-                    raise RuntimeError("Expected support or stepping was not reached")
+def load_policy(path=None, him=False):
+    candidate, state = resolve_checkpoint(path, him)
+    if him:
+        print(f"Loaded HIM {candidate}")
+        return HistoryPolicy(state), candidate
+    layers = []
+    width = ACTOR_DIM
+    for i in (0, 2, 4, 6):
+        weight = state[f"mlp.{i}.weight"]
+        layer = torch.nn.Linear(width, weight.shape[0])
+        layer.load_state_dict({"weight": weight, "bias": state[f"mlp.{i}.bias"]})
+        layers.append(layer)
+        width = layer.out_features
+        if i != 6:
+            layers.append(torch.nn.ELU())
+    if width != 12:
+        raise ValueError(f"Expected 12 actions, got {width}")
+    network = torch.nn.Sequential(*layers).eval()
+    mean, std = state["obs_normalizer._mean"], state["obs_normalizer._std"]
+
+    def policy(obs):
+        return network((obs - mean) / (std + .01))
+
+    policy.reset = lambda: None
+    print(f"Loaded {candidate}")
+    return policy, candidate
+
+
+def build_model(cfg):
+    spec = mujoco.MjSpec.from_file(cfg.sim_config.mujoco_model_path)
+    spec.option.timestep = cfg.sim_config.dt
+    spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+    spec.option.impratio = 5.
+    spec.option.iterations = 10
+    spec.option.ls_iterations = 20
+    for geom in spec.geoms:
+        if geom.name.endswith("_collision"):
+            geom.contype, geom.conaffinity = 1, 0
+            geom.condim = 1
+            if geom.name.endswith("_foot_collision"):
+                geom.condim, geom.priority = 3, 1
+                geom.friction[0] = .6
+                geom.solimp[:3] = (.9, .95, .023)
+    names = [f"{leg}_{joint}_joint" for leg in LEGS for joint in ("hip", "thigh", "calf")]
+    for i, name in enumerate(names):
+        spec.joint(name).armature = CALF_ARMATURE if i % 3 == 2 else HIP_ARMATURE
+        limit = cfg.robot_config.tau_limit[i]
+        actuator = spec.add_actuator(
+            name=name + "_pd", target=name, trntype=mujoco.mjtTrn.mjTRN_JOINT,
+            forcelimited=True, forcerange=[-limit, limit])
+        actuator.set_to_position(kp=cfg.robot_config.kps[i], kv=cfg.robot_config.kds[i])
+    return spec.compile()
+
+
+def make_index(model, cfg):
+    names = [f"{leg}_{joint}_joint" for leg in LEGS for joint in ("hip", "thigh", "calf")]
+    ids = [model.joint(n).id for n in names]
+    return {
+        "qidx": np.array([model.jnt_qposadr[i] for i in ids]),
+        "vidx": np.array([model.jnt_dofadr[i] for i in ids]),
+        "order": [ids.index(j) for j in model.actuator_trnid[:, 0]],
+        "default": cfg.robot_config.default_dof_pos.copy(),
+        "gyro": model.sensor("imu_ang_vel").adr[0],
+        "root": model.body("trunk").id,
+        "floor": model.geom("floor").id,
+        "foot_geoms": {model.geom(f"{leg}_foot_collision").id for leg in LEGS},
+    }
+
+
+def reset_state(model, data, index, command, height):
+    mujoco.mj_resetData(model, data)
+    data.qpos[:7] = [0., 0., height, 1., 0., 0., 0.]
+    data.qpos[index["qidx"]] = index["default"]
+    data.ctrl[:] = index["default"][index["order"]]
+    mujoco.mj_forward(model, data)
+    command.buf.zero_()
+    command.phase.zero_()
+    command.set_command(0)
+    command.compute(0.)
+
+
+def twist(data, root):
+    R = data.xmat[root].reshape(3, 3)
+    lx, ly = R[:2, 1] / max(np.linalg.norm(R[:2, 1]), 1e-8)
+    vx, vy = data.qvel[:2]
+    return np.array([vx*ly - vy*lx, vx*lx + vy*ly, R[2] @ data.qvel[3:6]])
+
+
+def get_obs(data, index, command, last_action):
+    gravity = -data.xmat[index["root"], 6:9]
+    return np.concatenate((command.command[0].numpy(),
+                           data.sensordata[index["gyro"]:index["gyro"] + 3],
+                           gravity, data.qpos[index["qidx"]] - index["default"],
+                           data.qvel[index["vidx"]] * .05, last_action)).astype(np.float32)
+
+
+def fallen(data, index):
+    gravity = -data.xmat[index["root"], 6:9]
+    return (data.qpos[2] < .16 or gravity[2] > .5 or abs(gravity[1]) > .88
+            or any(index["floor"] in pair and index["foot_geoms"].isdisjoint(pair)
+                   for pair in data.contact.geom))
+
+
+def update_hud(viewer, data, index, command, controls):
+    measured = twist(data, index["root"])
+    delta = measured - controls.velocity
+    t = command.command[0, 6].item()
+    status = "CENTER STICKS" if controls.block else (controls.device or "Keyboard")
+    hud = (f"Target  {MODES[controls.mode]}    Blend  {t:+.2f}    {status}\n"
+           f"Cmd    {controls.velocity[0]:+.2f}  {controls.velocity[1]:+.2f}  "
+           f"{controls.velocity[2]:+.2f}    vx / vy / yaw\n"
+           f"Actual {measured[0]:+.2f}  {measured[1]:+.2f}  {measured[2]:+.2f}    "
+           f"m/s, m/s, rad/s\n"
+           f"Error  XY {np.linalg.norm(delta[:2]):.3f} m/s   Yaw {abs(delta[2]):.3f} rad/s")
+    viewer.set_texts([(mujoco.mjtFontScale.mjFONTSCALE_150,
+                       mujoco.mjtGridPos.mjGRID_TOPLEFT, hud, "")])
+
+
+def run_mujoco(policy, cfg, checkpoint_name):
+    model = build_model(cfg)
+    data = mujoco.MjData(model)
+    index = make_index(model, cfg)
+    command = Command()
+    reset_state(model, data, index, command, cfg.robot_config.init_height)
+    controls = Controls(cfg.robot_config.max_speed, cfg.sim_config.deadzone, cfg.sim_config.gears)
+    reader = InputReader()
+    dt = cfg.sim_config.decimation * cfg.sim_config.dt
+    last_action = np.zeros(12, dtype=np.float32)
+    print("A/0: quad | Y/1: rear | X/2: front | B/Space: zero | LB,RB / [ ]: speed gear")
+    print("Left stick/WASD: move | Right stick/QE: turn | Start/R: reset | close window: exit")
+
+    with mujoco.viewer.launch_passive(model, data) as viewer:
+        viewer.cam.distance = 2.2
+        viewer.cam.azimuth = 115.
+        viewer.cam.elevation = -16.
+        viewer.cam.lookat[:] = (0., 0., .39)
+        mode = -1
+        while viewer.is_running():
+            step_start = time.time()
+            if controls.update(reader.read_pad(), reader.keys, dt):
+                reset_state(model, data, index, command, cfg.robot_config.init_height)
+                last_action[:] = 0.
+                policy.reset()
+            if controls.mode != mode:
+                mode = controls.mode
+                print(f"\n[mode] -> {MODES[mode]}")
+            command.set_command(mode, *controls.velocity)
+            obs = torch.from_numpy(get_obs(data, index, command, last_action)).unsqueeze(0)
+            with torch.no_grad():
+                action = policy(obs).clamp(
+                    -cfg.robot_config.clip_actions, cfg.robot_config.clip_actions)[0].numpy()
+            target = command.reference()[0].numpy() + cfg.robot_config.action_scale * action
+            if not np.isfinite(target).all():
+                raise FloatingPointError("Non-finite policy output")
+            last_action = action
+            data.ctrl[:] = target[index["order"]]
+            mujoco.mj_step(model, data, nstep=cfg.sim_config.decimation)
+            mujoco.mj_forward(model, data)
+            command.compute(dt)
+            if fallen(data, index):
+                print("Fall detected. Resetting to quadruped.")
+                controls.reset()
+                reset_state(model, data, index, command, cfg.robot_config.init_height)
+                last_action[:] = 0.
+                policy.reset()
+            draw_arrows(viewer, data, controls.velocity)
+            update_hud(viewer, data, index, command, controls)
+            viewer.sync()
+            time_until_next_step = dt - (time.time() - step_start)
+            if time_until_next_step > 0:
+                time.sleep(time_until_next_step)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkpoint", type=Path, help="Default: latest training checkpoint")
-    parser.add_argument("--pad", type=int, choices=range(16), help="GLFW joystick ID (auto by default)")
-    parser.add_argument("--deadzone", type=float, default=.12)
-    parser.add_argument("--gain", type=float, default=1., help="Fraction of command range, 0 to 1")
-    parser.add_argument("--mapping", type=Path, help="Additional GLFW gamecontrollerdb.txt mappings")
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--headless", action="store_true", help="Run automatic native simulation checks")
-    group.add_argument("--check-pad", action="store_true", help="Print gamepad state until Ctrl+C")
-    group.add_argument("--window-test", action="store_true", help="Test rendering and inputs with hidden window")
+    parser.add_argument("--load_model", "--checkpoint", dest="checkpoint", type=Path,
+                        help="Checkpoint path. Default: latest training checkpoint")
+    parser.add_argument("--him", action="store_true", help="Load a HIM checkpoint (go2_stand_him)")
     args = parser.parse_args()
-    if not 0 <= args.deadzone < 1 or not 0 <= args.gain <= 1:
-        parser.error("Require 0 <= deadzone < 1 and 0 <= gain <= 1")
     torch.set_num_threads(1)
-    if args.headless:
-        smoke_test(NativeGo2(args.checkpoint))
-        return
-    if not glfw.init():
-        raise SystemExit("GLFW needs a desktop display. For a CPU check use --headless.")
-    try:
-        if args.mapping and not glfw.update_gamepad_mappings(args.mapping.read_text()):
-            raise SystemExit("Failed to load gamepad mapping")
-        if args.check_pad:
-            while True:
-                print(read_pad(args.pad), flush=True)
-                time.sleep(.2)
-        sim = NativeGo2(args.checkpoint)
-        run_window(sim, Controls(sim.max_speed * args.gain, args.deadzone), args.pad,
-                   MODES, args.window_test)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        glfw.terminate()
+    policy, candidate = load_policy(args.checkpoint, args.him)
+    run_mujoco(policy, Sim2simCfg(), candidate.name)
 
 
 if __name__ == "__main__":

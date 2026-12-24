@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "go2-stand"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["mjlab==1.6.0", "rsl-rl-lib==5.4.2", "mujoco==3.11.0", "mujoco-warp==3.11.0", "warp-lang==1.14.0", "glfw>=2.7"]
+dependencies = ["mjlab==1.6.0", "rsl-rl-lib==5.4.2", "mujoco==3.11.0", "mujoco-warp==3.11.0", "warp-lang==1.14.0", "glfw>=2.7", "matplotlib>=3.7", "pygame>=2.5", "pynput>=1.7"]
 
 [project.entry-points."mjlab.tasks"]
 go2_stand = "go2_stand.register"
@@ -15,4 +15,4 @@ go2_stand = "go2_stand.register"
 packages = ["go2_stand"]
 
 [tool.setuptools.package-data]
-go2_stand = ["xmls/go2.xml", "xmls/assets/*.obj"]
+go2_stand = ["xmls/*.xml", "xmls/assets/*.obj", "motions/*.npz", "motions/amp/TO/*.npz"]

@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")"
-export MPLCONFIGDIR="$PWD/.cache/mpl" OMP_NUM_THREADS=1
-exec .venv/bin/python -u sim2sim.py "$@"
+export OMP_NUM_THREADS=1
+if [[ -n "${VIRTUAL_ENV:-}" ]]; then
+    exec "$VIRTUAL_ENV/bin/python" -u sim2sim.py "$@"
+elif [[ -x .venv/bin/python ]]; then
+    exec .venv/bin/python -u sim2sim.py "$@"
+fi
+exec python3 -u sim2sim.py "$@"

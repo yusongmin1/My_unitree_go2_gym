@@ -70,7 +70,7 @@ def evaluate(args):
             active, swing = t.gait()
             support = ((feet & active).any(1) & ~(feet & ~active).any(1)
                        & (obj.gravity_error(sim) < .07))
-            delta = obj.twist(sim) - t.command[:, :3]
+            delta = obj.velocity_delta(sim)
             raised = (obj.clearance(sim) > .02) & ~feet
             raised_since_contact |= raised & active
             landings += raised_since_contact & feet & active
@@ -78,10 +78,12 @@ def evaluate(args):
             matches = torch.where(swing > .25, raised, feet)
             gait = (matches & active).sum(1) / active.sum(1)
             records.append(torch.stack((alive, support, gait, delta[:, :2].square().sum(1),
-                                        delta[:, 2].square()), dim=1))
+                                        delta[:, 2].square(), delta[:, :2].norm(dim=1),
+                                        delta[:, 2].abs()), dim=1))
         hips = torch.stack(hips).reshape(-1, 4, n, 4).cpu()
-        stats = torch.stack(records).reshape(-1, 4, n, 5).cpu()
-        repeated = ((landings >= 2) | ~active).all(1).reshape(4, n).cpu()
+        stats = torch.stack(records).reshape(-1, 4, n, 7).cpu()
+        # A zero-velocity quad hold stands still, so it needs no repeated lifts.
+        repeated = ((landings >= 2) | ~active | t.standing()[:, None]).all(1).reshape(4, n).cpu()
         for i, (order, velocity) in enumerate(groups):
             good = stats[-1, i, :, 0].bool()
             result = f"{order[:stage+1]} cmd={velocity} survived={int(good.sum())}/{n}"
@@ -91,6 +93,7 @@ def evaluate(args):
                 angles = hips[:, i, good, support_legs]
                 marching = (stats[:, i, :, 1].mean(0) >= .9) & repeated[i] & good
                 result += (f" marching={int(marching.sum())}/{n} support={vals[1]:.1%} gait_match={vals[2]:.1%}"
+                           f" error_vel_xy={vals[5]:.3f} error_vel_yaw={vals[6]:.3f}"
                            f" xy_rmse={vals[3].sqrt():.3f} yaw_rmse={vals[4].sqrt():.3f}"
                            f" hip_abs_deg={angles.mean():.2f} hip_p95_deg={angles.quantile(.95):.2f}")
             print(result)
@@ -108,5 +111,5 @@ if __name__ == "__main__":
     parser.add_argument("--video", type=Path, help="Save first zero-speed trial as MP4")
     parser.add_argument("--trials", type=int, default=16)
     parser.add_argument("--device", default="cuda:0")
-    parser.add_argument("--velocity", type=float, nargs=3, default=(.18, .05, .2))
+    parser.add_argument("--velocity", type=float, nargs=3, default=(.18, 0., .2))
     evaluate(parser.parse_args())

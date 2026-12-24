@@ -1,0 +1,4 @@
+ERROR Mon Dec 21 14:46:32 2026: could not create window
+
+ERROR Mon Dec 21 14:48:50 2026: could not create window
+

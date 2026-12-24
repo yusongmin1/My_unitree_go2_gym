@@ -22,6 +22,48 @@ class TestSwitch(unittest.TestCase):
         self.term.reset(self.ids)
         self.term.compute(0., self.ids)
 
+    def test_vertical_speed_only_during_holds(self):
+        self.env.scene["robot"].data = SimpleNamespace(
+            root_link_lin_vel_w=torch.tensor([[1., 2., -.5]]).repeat(8, 1),
+            root_link_ang_vel_w=torch.zeros(8, 3))
+        cfg = self.cfg.rewards["lin_vel_z"]
+
+        def penalty():
+            return cfg.weight * cfg.func(self.env, **cfg.params)
+
+        self.assertTrue((self.cfg.rewards["wobble"].func(self.env) == 0.).all())
+        self.term.set_command(0)
+        for _ in range(10):
+            self.term.compute(.02)
+        for mode, steps in ((1, 40), (2, 80), (0, 40), (2, 40), (1, 80), (0, 40)):
+            torch.testing.assert_close(penalty(), torch.full((8,), -.5))
+            self.term.set_command(mode)
+            for _ in range(steps):
+                self.assertTrue((penalty() == 0.).all())
+                self.term.compute(.02)
+            for i in range(10):
+                torch.testing.assert_close(penalty(), torch.full((8,), -.05 * i))
+                self.term.compute(.02)
+        self.term.set_command(0, vx=.3)
+        self.term.reset(self.ids[:2])
+        torch.testing.assert_close(penalty(), torch.tensor([0., 0.] + [-.5] * 6))
+
+    def test_dof_acc(self):
+        cfg = self.cfg.rewards["dof_acc"]
+        self.assertEqual(cfg.weight, -2.5e-7)
+        self.env.step_dt = .02
+        velocity = torch.ones(8, 12)
+        self.env.scene["robot"].data = SimpleNamespace(joint_vel=velocity)
+        term = cfg.func(cfg=cfg, env=self.env)
+        torch.testing.assert_close(term(self.env), torch.full((8,), 30000.))
+        velocity[:, 0] += 2.
+        torch.testing.assert_close(term(self.env), torch.full((8,), 10000.))
+        term.reset(torch.tensor([2, 4]))
+        expected = torch.zeros(8)
+        expected[[2, 4]] = 50000.
+        torch.testing.assert_close(term(self.env), expected)
+        torch.testing.assert_close(term(self.env), torch.zeros(8))
+
     def test_actor_contract(self):
         from mjlab.tasks.registry import load_rl_cfg
         for play in (False, True):
@@ -37,25 +79,88 @@ class TestSwitch(unittest.TestCase):
         self.assertEqual(load_rl_cfg(TASK).obs_groups["actor"], ("actor",))
         self.assertEqual(load_rl_cfg(TASK).experiment_name, EXPERIMENT)
 
+    def test_training_randomization(self):
+        for play in (False, True):
+            cfg = load_env_cfg(TASK, play=play)
+            actor = cfg.observations["actor"]
+            self.assertEqual(actor.enable_corruption, not play)
+            self.assertIsNone(actor.terms["cmd"].noise)
+            self.assertIsNone(actor.terms["last_action"].noise)
+            for key, bound in zip(("gyro", "gravity", "joint_pos", "joint_vel"),
+                                  (.2, .05, .01, .5), strict=True):
+                noise = actor.terms[key].noise
+                self.assertEqual((noise.n_min, noise.n_max), (-bound, bound))
+            self.assertTrue(all(t.noise is None for t in cfg.observations["critic"].terms.values()))
+            for event in ("foot_friction", "encoder_bias", "trunk_com", "joint_reset", "push",
+                          "motors", "trunk_mass", "link_mass"):
+                self.assertEqual(event in cfg.events, not play)
+            if not play:
+                self.assertEqual(cfg.events["push"].interval_range_s, (4., 6.))
+                self.assertEqual(cfg.episode_length_s, 20.)
+                for key in ("kp_range", "kd_range", "torque_multiplier"):
+                    self.assertEqual(cfg.events["motors"].params[key], (.9, 1.1))
+                self.assertEqual(cfg.events["trunk_mass"].params["ranges"], (-1., 1.))
+                self.assertEqual(cfg.events["link_mass"].params["ranges"], (.9, 1.1))
+            for act in cfg.scene.entities["robot"].articulation.actuators:
+                self.assertEqual((act.delay_min_lag, act.delay_max_lag), (0, 0 if play else 3))
+
+    def test_motor_strength_after_clipping(self):
+        from unittest.mock import patch
+        from go2_stand.config import randomize_motors
+        limits = torch.tensor([[-10., 10.]])
+        model = SimpleNamespace(
+            actuator_gainprm=torch.full((2, 1, 1), 20.),
+            actuator_biasprm=torch.tensor([[[0., -20., -2.]]]).repeat(2, 1, 1),
+            actuator_forcerange=limits.repeat(2, 1, 1))
+        act = SimpleNamespace(global_ctrl_ids=torch.tensor([0]))
+        env = SimpleNamespace(device="cpu", scene={"robot": SimpleNamespace(actuators=[act])},
+                              sim=SimpleNamespace(model=model, get_default_field=lambda _: limits))
+        with patch("go2_stand.config.dr.pd_gains"):
+            randomize_motors(env, torch.tensor([1]), (1., 1.), (1., 1.), (.9, .9))
+        for target in (.4, 2., -2.):
+            raw = (model.actuator_gainprm[:, 0, 0] * target
+                   + model.actuator_biasprm[:, 0, 1] * .1 + model.actuator_biasprm[:, 0, 2])
+            out = raw.clamp(*model.actuator_forcerange[:, 0].unbind(1))
+            nominal = min(10., max(-10., 20 * (target - .1) - 2))
+            torch.testing.assert_close(out, torch.tensor([nominal, .9 * nominal]))
+
+    def test_native_command_matches_training(self):
+        from sim2sim import Command
+        manual = Command()
+        self.term.buf.zero_()
+        self.term.phase.zero_()
+        for mode in (0, 1, 2, 0):
+            for term in (manual, self.term):
+                term.set_command(mode, .12, .15, -.4)
+            for _ in range(81):
+                manual.compute(.02)
+                self.term.compute(.02)
+                torch.testing.assert_close(manual.command[0], self.term.command[0])
+                torch.testing.assert_close(manual.reference()[0], self.term.reference()[0])
+
     def test_native_actor_isolation(self):
         import numpy as np
-        from sim2sim import NativeGo2
-        from unittest.mock import patch
-        # Construct a real native scene without depending on a training run.
-        with patch("sim2sim.load_policy", return_value=(None, 3., None)):
-            sim = NativeGo2()
-        sim.term.set_command(1, .12, .15, -.4)
-        d = sim.data
-        d.sensordata[sim.gyro:sim.gyro+3] = [.3, -.2, .5]
-        before = sim.observe()
+        from sim2sim import Command, Sim2simCfg, build_model, get_obs, make_index, twist
+        cfg = Sim2simCfg()
+        model = build_model(cfg)
+        data = mujoco.MjData(model)
+        index = make_index(model, cfg)
+        command = Command()
+        command.set_command(1, .12, .15, -.4)
+        data.qpos[:7] = [0., 0., cfg.robot_config.init_height, 1., 0., 0., 0.]
+        data.qpos[index["qidx"]] = index["default"]
+        mujoco.mj_forward(model, data)
+        gyro = index["gyro"]
+        data.sensordata[gyro:gyro+3] = [.3, -.2, .5]
+        zeros = np.zeros(12, dtype=np.float32)
+        before = get_obs(data, index, command, zeros)
         self.assertEqual(before.shape, (ACTOR_DIM,))
         np.testing.assert_allclose(before[:3], [.12, .15, -.4])
         np.testing.assert_allclose(before[9:12], [.3, -.2, .5])
         # Change only simulator truth while holding the IMU sample fixed.
-        d.qvel[:6] = [1., -1., .5, 1., -1., 2.]
-        d.sensordata[sim.feet] = 1. - d.sensordata[sim.feet]
-        np.testing.assert_array_equal(before, sim.observe())
-        np.testing.assert_allclose(sim.twist(), [1., -1., 2.])
+        data.qvel[:6] = [1., -1., .5, 1., -1., 2.]
+        np.testing.assert_array_equal(before, get_obs(data, index, command, zeros))
+        np.testing.assert_allclose(twist(data, index["root"]), [1., -1., 2.])
 
     def test_neutral_hips(self):
         self.assertTrue((self.term.table[:, ::3] == 0.).all())
@@ -79,7 +184,7 @@ class TestSwitch(unittest.TestCase):
         self.assertEqual([model.joint(i).name for i in range(1, 13)],
                          [f"{leg}_{joint}_joint" for leg in LEGS for joint in ("hip", "thigh", "calf")])
         data = mujoco.MjData(model)
-        data.qpos[:7] = [.0, .0, .313, 1., .0, .0, .0]
+        data.qpos[:7] = [.0, .0, .3141, 1., .0, .0, .0]
         data.qpos[7:] = [0., .82, -1.64] * 4
         mujoco.mj_forward(model, data)
         for leg in LEGS:
@@ -91,10 +196,12 @@ class TestSwitch(unittest.TestCase):
         self.cfg.scene.num_envs = 1
         model = Scene(self.cfg.scene, device="cpu").compile()
         self.cfg.sim.mujoco.apply(model)
+        for actual, expected in zip(model.dof_armature[6:], [.004481386, .004481386, .016520181] * 4, strict=True):
+            self.assertAlmostEqual(actual, expected)
         order = model.actuator_trnid[:, 0] - 1
         for mode, direction in ((1, -1.), (2, 1.)):
             data = mujoco.MjData(model)
-            data.qpos[:7] = [0., 0., .313, 1., 0., 0., 0.]
+            data.qpos[:7] = [0., 0., .3141, 1., 0., 0., 0.]
             data.qpos[7:] = [0., .82, -1.64] * 4
             self.term.reset(self.ids)
             self.term.cfg.frequency = 0.
@@ -133,8 +240,9 @@ class TestSwitch(unittest.TestCase):
     def test_automatic_and_manual(self):
         t = self.term
         t.compute(1.5)
-        self.assertTrue((t.command[:, 3] == 0).all())
-        self.assertTrue((t.command[:, :3].abs() <= .2 * t.speed).all())
+        self.assertTrue((t.command_counter == 2).all())
+        mode = t.command[:, 3:6].argmax(1)
+        self.assertTrue((t.command[:, :3].abs() <= t.speed_limits()[mode]).all())
         old = t.command[:, 3:6].clone()
         t.compute(5.)
         self.assertFalse((old == t.command[:, 3:6]).all(1).any())
@@ -145,11 +253,109 @@ class TestSwitch(unittest.TestCase):
                     [SimpleNamespace(value=x) for x in (.14, .2, -.3)])
         t.compute(.02)
         torch.testing.assert_close(t.command[1, :6],
-                                   torch.tensor([.14, .2, -.3, 0., 0., 1.]))
+                                   torch.tensor([.14, 0., -.3, 0., 0., 1.]))
+
+    def test_stand_draw_does_not_override_support(self):
+        from unittest.mock import patch
+        t = self.term
+        draws = torch.full((8, 9), .75)
+        draws[:, 7] = .01
+        with patch("torch.rand", return_value=draws):
+            # Even a low stand draw must allow quad -> rear -> front.
+            for mode in (1, 2):
+                t.compute(5.)
+                self.assertTrue((t.command[:, 3 + mode] == 1).all())
+                self.assertTrue((t.command[:, 0] > 0).all())
+            # Front -> quad. Only the first sample is below the 5% threshold.
+            draws[1:, 7] = .05
+            draws[1:4, 8] = torch.tensor([.1, .55, .85])
+            t.compute(5.)
+            self.assertTrue((t.command[:, 3] == 1).all())
+            self.assertFalse(t.command[0, :3].any())
+            self.assertTrue((t.command[1:, 0] > 0).all())
+            self.assertEqual((t.command[1:4, 1:3] != 0).tolist(),
+                             [[False, False], [False, True], [True, True]])
+
+    def test_speed_curriculum(self):
+        t = self.term
+        for step, quad in [(0, (.55, .30, .50)), (24000, (.55, .30, .65)),
+                           (48000, (.55, .3, .8)),
+                           (84000, (.775, .55, .9)), (120000, (1., .8, 1.))]:
+            self.env.common_step_counter = step
+            torch.testing.assert_close(t.speed_limits()[0], torch.tensor(quad))
+            if step == 0:
+                torch.testing.assert_close(t.speed_limits()[1:], .2 * t.speed[1:])
+            if step >= 48000:
+                torch.testing.assert_close(t.speed_limits()[1:], t.speed[1:])
+        t.cfg.ramp_steps = 0
+        self.env.common_step_counter = 0
+        torch.testing.assert_close(t.speed_limits(), t.speed)
+
+    def test_mode_speed_sampling(self):
+        from go2_stand.motion import BIPED_SPEED, QUAD_SPEED
+        t = self.term
+        t.cfg.ramp_steps = 0
+        torch.manual_seed(42)
+        torch.testing.assert_close(t.speed, torch.tensor([QUAD_SPEED, BIPED_SPEED, BIPED_SPEED]))
+        self.assertEqual(QUAD_SPEED, (1., .8, 1.))
+        self.assertEqual(BIPED_SPEED[1], 0.)
+        seen = torch.zeros(3, 3)
+        counts = torch.zeros(3)
+        for _ in range(200):
+            t.command_counter[:] = 1
+            t._resample_command(self.ids)
+            mode = t.command[:, 3:6].argmax(1)
+            zero = (t.command[:, :3] == 0).all(1)
+            counts += torch.stack([((mode == 0) & zero).sum(), (mode > 0).sum(),
+                                   ((mode > 0) & zero).sum()])
+            self.assertTrue((t.command[:, :3].abs() <= t.speed[mode]).all())
+            self.assertTrue((t.command[mode > 0, 1] == 0).all())
+            for m in range(3):
+                if (mode == m).any():
+                    seen[m] = torch.maximum(seen[m], t.command[mode == m, :3].abs().amax(0))
+        self.assertGreater(seen[0, 0], .9)
+        self.assertGreater(seen[0, 1], .7)
+        self.assertGreater(seen[1, 0], .45)
+        self.assertEqual(t.cfg.stand_fraction, .05)
+        self.assertAlmostEqual((counts[0] / (1600 - counts[1])).item(), .05, delta=.03)
+        self.assertAlmostEqual((counts[2] / counts[1]).item(), .35, delta=.05)
+
+    def test_quad_stand_still(self):
+        t = self.term
+        t.set_command(0)
+        t.compute(.02)
+        self.assertTrue(t.standing().all())
+        self.assertFalse(t.command[:, 7:].any())
+        phase = t.phase.clone()
+        for _ in range(30):
+            t.compute(.02)
+            self.assertFalse(t.gait()[1].any())
+        torch.testing.assert_close(t.phase, phase)
+        torch.testing.assert_close(t.reference(), t.table[4].expand(8, 12))
+
+        from go2_stand.objectives import stand_still
+        default = torch.tensor([0., .82, -1.64]).repeat(8, 4)
+        q = default.clone()
+        q[:, 2] += .1
+        self.env.scene["robot"].data = SimpleNamespace(joint_pos=q, default_joint_pos=default)
+        t.set_command(0, vx=.2, env_ids=self.ids[:4])
+        torch.testing.assert_close(stand_still(self.env), torch.tensor([0.] * 4 + [.01] * 4))
+        self.assertLess(self.cfg.rewards["stand_still"].weight, 0.)
+
+        # Any nonzero velocity resumes the gait from the frozen phase.
+        t.set_command(0, wz=.1)
+        torch.testing.assert_close(t.command[:, 7:].norm(dim=1), torch.ones(8))
+        self.assertFalse(t.standing().any())
+        t.compute(.02)
+        torch.testing.assert_close(t.phase, (phase + .036) % 1.)
+        # A biped hold at zero speed keeps marching.
+        t.set_command(1)
+        t.compute(.02)
+        self.assertFalse(t.standing().any())
 
     def test_zero_speed_march(self):
         t = self.term
-        for mode, expected in ((0, [1,1,1,1]), (1, [0,0,1,1]), (2, [1,1,0,0])):
+        for mode, expected in ((1, [0,0,1,1]), (2, [1,1,0,0])):
             t.set_command(mode)
             for _ in range(81):
                 t.compute(.02)
@@ -162,6 +368,37 @@ class TestSwitch(unittest.TestCase):
             self.assertTrue((t.command[:, :3] == 0).all())
             self.assertEqual(lifts.any(0)[0].int().tolist(), expected)
             self.assertFalse((lifts[:, :, ::2] & lifts[:, :, 1::2]).any())
+
+    def test_hip_output_and_exploration_limits(self):
+        from go2_stand.objectives import hip_action_limit, hip_clip_fraction
+        from go2_stand.runner import project_std
+        from mjlab.tasks.registry import load_rl_cfg
+        from rsl_rl.modules.distribution import GaussianDistribution
+
+        cfg = load_rl_cfg(TASK).actor.distribution_cfg.copy()
+        cfg.pop("class_name")
+        dist = GaussianDistribution(12, **cfg)
+        with torch.no_grad():
+            dist.log_std_param[::3] = math.log(144.)
+            dist.log_std_param[1] = math.log(.01)
+        project_std(dist)
+        std = dist.log_std_param.exp()
+        torch.testing.assert_close(std[::3], torch.full((4,), .55))
+        self.assertAlmostEqual(std[1].item(), .08)
+        self.assertAlmostEqual(std[2].item(), .45)
+        actions = torch.full((2, 12), 3.)
+        actions[:, ::3] = torch.tensor([[0., 1., -2., 2.], [3., -3., 2.5, 0.]])
+        self.env.action_manager = SimpleNamespace(action=actions)
+        torch.testing.assert_close(hip_clip_fraction(self.env), torch.tensor([0., .5]))
+        torch.testing.assert_close(hip_action_limit(self.env), torch.tensor([0., .5625]))
+
+    def test_terminal_groups(self):
+        from go2_stand.runner import group_episode_lines
+        lines = ["Episode_Reward/a: 1", "Episode_Reward/z: 2",
+                 "Episode_Termination/time: 3", "Episode_Metrics/error_vel_xy: 4"]
+        text = group_episode_lines("start\n" + "\n".join(reversed(lines)) + "\nend\n")
+        self.assertEqual([line for line in text.splitlines() if "/" in line], lines)
+        self.assertTrue(text.startswith("start\n") and text.endswith("end\n"))
 
     def test_vertical_heading(self):
         for mode, sign in ((1, -1), (2, 1)):
@@ -176,6 +413,11 @@ class TestSwitch(unittest.TestCase):
                 projected_gravity_b=torch.tensor([[math.sin(p), 0., -math.cos(p)]]))
             torch.testing.assert_close(twist(self.env), torch.tensor([[.3, -.2, .7]]))
             self.assertLess(gravity_error(self.env).max(), 1e-5)
+            self.term.set_command(mode, 0., .2, .8)
+            for key, expected in (("error_vel_xy", .5), ("error_vel_yaw", .1)):
+                metric = self.cfg.metrics[key]
+                self.assertEqual(metric.reduce, "mean")
+                torch.testing.assert_close(metric.func(self.env), torch.full((8,), expected))
 
 
 if __name__ == "__main__":

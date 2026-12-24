@@ -18,6 +18,11 @@ def twist(env):
                         data.root_link_ang_vel_w[:, 2]), dim=1)
 
 
+def him_velocity(env):
+    """HIM estimator target: heading-frame vx, vy and world vertical speed."""
+    return torch.cat((twist(env)[:, :2], env.scene["robot"].data.root_link_lin_vel_w[:, 2:]), dim=1)
+
+
 def gravity_error(env):
     pitch = -math.radians(78) * cmd(env).command[:, 6]
     g = env.scene["robot"].data.projected_gravity_b
@@ -34,8 +39,20 @@ def height(env):
     return torch.exp(-((env.scene["robot"].data.root_link_pos_w[:, 2] - target) / .095)**2)
 
 
+def velocity_delta(env):
+    return twist(env) - cmd(env).command[:, :3]
+
+
+def error_vel_xy(env):
+    return velocity_delta(env)[:, :2].norm(dim=1)
+
+
+def error_vel_yaw(env):
+    return velocity_delta(env)[:, 2].abs()
+
+
 def tracking(env, angular):
-    err = (twist(env) - cmd(env).command[:, :3]).square()
+    err = velocity_delta(env).square()
     cost = err[:, 2] / .45**2 if angular else err[:, :2].sum(1) / .32**2
     return torch.exp(-cost - gravity_error(env) / .5)
 
@@ -74,8 +91,22 @@ def slip(env):
 
 def wobble(env):
     data = env.scene["robot"].data
-    return (data.root_link_ang_vel_w[:, :2].square().sum(1)
-            + 5 * data.root_link_lin_vel_w[:, 2].square())
+    return data.root_link_ang_vel_w[:, :2].square().sum(1)
+
+
+def lin_vel_z(env, ramp_s):
+    """Penalize world vertical motion only after the requested mode is reached."""
+    term = cmd(env)
+    # A new command may arrive between compute() and reward evaluation.
+    gain = term.at_target_mode() * (term.steady_time / ramp_s).clamp(0., 1.)
+    return gain * env.scene["robot"].data.root_link_lin_vel_w[:, 2].square()
+
+
+def stand_still(env):
+    """Joint offset from the default pose during a zero-velocity quad hold."""
+    data = env.scene["robot"].data
+    offset = (data.joint_pos - data.default_joint_pos).square().sum(1)
+    return cmd(env).standing() * offset
 
 
 def fallen(env):
@@ -91,6 +122,34 @@ def achieved(env, rear):
     t = cmd(env).command[:, 6] * (1 if rear else -1)
     return ((t > .99) & (gravity_error(env) < .07) & (support_pair.sum(1) > 0)
             & (free_pair.sum(1) == 0)).float()
+
+
+class DofAcceleration:
+    """Go2_Cts finite difference over a control step, excluding the floating base."""
+
+    def __init__(self, cfg, env):
+        self.previous = torch.zeros_like(env.scene["robot"].data.joint_vel)
+
+    def reset(self, env_ids=None):
+        if env_ids is None:
+            self.previous.zero_()
+        else:
+            self.previous[env_ids] = 0.
+
+    def __call__(self, env):
+        velocity = env.scene["robot"].data.joint_vel
+        acceleration = (velocity - self.previous) / env.step_dt
+        self.previous.copy_(velocity)
+        return acceleration.square().sum(dim=1)
+
+
+def hip_action_limit(env):
+    # Leave the central two thirds of the hip residual range unpenalized.
+    return (env.action_manager.action[:, ::3].abs() - 2.).relu().square().mean(1)
+
+
+def hip_clip_fraction(env):
+    return (env.action_manager.action[:, ::3].abs() >= 3.).float().mean(1)
 
 
 def hip_angles(env):
