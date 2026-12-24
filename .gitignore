@@ -1,0 +1,7 @@
+.venv/
+.cache/
+*.egg-info/
+__pycache__/
+*.pid
+.pytest_cache/
+MUJOCO_LOG.TXT

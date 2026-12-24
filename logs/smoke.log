@@ -1,0 +1,277 @@
+[INFO] Training with: device=cuda:0, seed=42, rank=0
+[INFO] Logging experiment in directory: /home/zju/Documents/ChatGPT/New project/go2_wtw/logs/rsl_rl/go2_wtw/2026-12-22_14-39-17_smoke
+Setting seed: 42
+
++---------------------------------+
+|         Base Environment        |
++------------------------+--------+
+| Property               | Value  |
++------------------------+--------+
+| Number of environments | 128    |
+| Environment device     | cuda:0 |
+| Environment seed       | 42     |
+| Physics step-size      | 0.005  |
+| Environment step-size  | 0.02   |
++------------------------+--------+
+
+[INFO] <EventManager> contains 3 active terms.
++-------------------------------------+
+| Active Event Terms in Mode: 'reset' |
++-------+-----------------------------+
+| Index | Name                        |
++-------+-----------------------------+
+|   0   | reset_scene_to_default      |
+|   1   | joint_reset                 |
++-------+-----------------------------+
++---------------------------------------+
+| Active Event Terms in Mode: 'startup' |
++-----------+---------------------------+
+|   Index   | Name                      |
++-----------+---------------------------+
+|     0     | motors                    |
+|     1     | trunk_mass                |
+|     2     | foot_friction             |
+|     3     | encoder_bias              |
++-----------+---------------------------+
++----------------------------------------+
+| Active Event Terms in Mode: 'interval' |
++-------+------+-------------------------+
+| Index | Name | Interval time range (s) |
++-------+------+-------------------------+
+|   0   | push |        (5.0, 8.0)       |
++-------+------+-------------------------+
++-----------------------------+
+| Domain Randomization Fields |
++-------+---------------------+
+| Index | Field Name          |
++-------+---------------------+
+|   0   | actuator_gainprm    |
+|   1   | actuator_biasprm    |
+|   2   | actuator_forcerange |
+|   3   | body_mass           |
+|   4   | body_subtreemass    |
+|   5   | dof_invweight0      |
+|   6   | body_invweight0     |
+|   7   | tendon_length0      |
+|   8   | tendon_invweight0   |
+|   9   | actuator_acc0       |
+|   10  | geom_friction       |
++-------+---------------------+
+
+[INFO] <CommandManager> contains 1 active terms.
++----------------------+
+| Active Command Terms |
++-------+------+-------+
+| Index | Name |  Type |
++-------+------+-------+
+|   0   | mob  |  MoB  |
++-------+------+-------+
+
+[INFO] <ActionManager> contains 1 active terms.
++---------------------------------+
+| Active Action Terms (shape: 12) |
++-------+-----------+-------------+
+| Index | Name      |   Dimension |
++-------+-----------+-------------+
+|   0   | position  |          12 |
++-------+-----------+-------------+
+
+[INFO] <ObservationManager> contains 2 groups.
++-------------------------------------------------------------+
+| Active Observation Terms in Group: 'actor' (shape: (1620,)) |
++----------+-------------+------------------------------------+
+|  Index   | Name        |               Shape                |
++----------+-------------+------------------------------------+
+|    0     | history     |        (1620,)  ← 30×(54,)         |
++----------+-------------+------------------------------------+
++------------------------------------------------------------+
+| Active Observation Terms in Group: 'critic' (shape: (66,)) |
++-------------------+-------------------+--------------------+
+|       Index       | Name              |       Shape        |
++-------------------+-------------------+--------------------+
+|         0         | state             |       (66,)        |
++-------------------+-------------------+--------------------+
+
+[INFO] <TerminationManager> contains 2 active terms.
++--------------------------+
+| Active Termination Terms |
++-------+------+-----------+
+| Index | Name |  Time Out |
++-------+------+-----------+
+|   0   | time |    True   |
+|   1   | fall |   False   |
++-------+------+-----------+
+
+[INFO] <RewardManager> contains 1 active terms.
++-----------------------+
+|  Active Reward Terms  |
++-------+------+--------+
+| Index | Name | Weight |
++-------+------+--------+
+|   0   | mob  |    1.0 |
++-------+------+--------+
+
+[INFO] <NullCurriculumManager> (inactive)
+[INFO] <MetricsManager> contains 5 active terms.
++-----------------------+
+|  Active Metrics Terms |
++-------+---------------+
+| Index | Name          |
++-------+---------------+
+|   0   | linear        |
+|   1   | yaw           |
+|   2   | swing_force   |
+|   3   | stance_vel    |
+|   4   | grid_coverage |
++-------+---------------+
+
+[INFO] <NullRecorderManager> (inactive)
+/home/zju/miniconda3/lib/python3.13/site-packages/mjlab/managers/event_manager.py:329: UserWarning: dr.body_mass only randomizes mass and leaves the inertia tensor unchanged. For a physically consistent density change, use dr.pseudo_inertia(alpha_range=...) instead, which scales both mass and inertia together. dr.body_mass is only appropriate when modelling a point mass added at the COM.
+  term_cfg.func(self._env, env_ids, **term_cfg.params)
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+	 actor :  ('actor',)
+	 critic :  ('critic',)
+--------------------------------------------------------------------------------
+Actor Model: Actor(
+  (obs_normalizer): Identity()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=1624, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=12, bias=True)
+  )
+  (estimator): MLP(
+    (0): Linear(in_features=1620, out_features=256, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=256, out_features=128, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=128, out_features=4, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+Could not find git repository in /home/zju/miniconda3/lib/python3.13/site-packages/rsl_rl/__init__.py. Skipping.
+Could not find git repository in /home/zju/miniconda3/lib/python3.13/site-packages/mjlab/scripts/train.py. Skipping.
+################################################################################
+[1m                             Learning iteration 0/4                             [0m 
+
+                               Run name: smoke
+                            Total steps: 2688 
+                       Steps per second: 5983 
+                        Collection time: 0.321s 
+                          Learning time: 0.128s 
+                        Mean value loss: 0.0053
+                    Mean surrogate loss: 0.1006
+                      Mean entropy loss: 11.8622
+                Mean velocity_rmse loss: 0.1968
+                Mean friction_rmse loss: 0.3673
+                            Mean reward: 0.03
+                    Mean episode length: 9.00
+                        Mean action std: 0.65
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2186
+            Episode_Metrics/swing_force: 0.7690
+               Episode_Termination/time: 1.0000
+             Episode_Metrics/stance_vel: 0.9869
+                     Episode_Reward/mob: 0.0013
+               Episode_Termination/fall: 0.0000
+                    Episode_Metrics/yaw: 0.5082
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:00
+                                    ETA: 0:00:01
+
+################################################################################
+[1m                             Learning iteration 1/4                             [0m 
+
+                               Run name: smoke
+                            Total steps: 5376 
+                       Steps per second: 13619 
+                        Collection time: 0.156s 
+                          Learning time: 0.041s 
+                        Mean value loss: 0.0006
+                    Mean surrogate loss: -0.0274
+                      Mean entropy loss: 11.8649
+                Mean velocity_rmse loss: 0.1914
+                Mean friction_rmse loss: 0.2808
+                            Mean reward: 0.01
+                    Mean episode length: 21.00
+                        Mean action std: 0.65
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.0499
+            Episode_Metrics/swing_force: 0.5623
+               Episode_Termination/time: 1.0000
+             Episode_Metrics/stance_vel: 0.9961
+                     Episode_Reward/mob: 0.0002
+               Episode_Termination/fall: 0.0000
+                    Episode_Metrics/yaw: 0.4931
+--------------------------------------------------------------------------------
+                         Iteration time: 0.20s
+                           Time elapsed: 0:00:00
+                                    ETA: 0:00:00
+
+################################################################################
+[1m                             Learning iteration 2/4                             [0m 
+
+                               Run name: smoke
+                            Total steps: 8064 
+                       Steps per second: 14709 
+                        Collection time: 0.144s 
+                          Learning time: 0.039s 
+                        Mean value loss: 0.0003
+                    Mean surrogate loss: -0.0488
+                      Mean entropy loss: 11.8671
+                Mean velocity_rmse loss: 0.1131
+                Mean friction_rmse loss: 0.2082
+                            Mean reward: 0.01
+                    Mean episode length: 21.00
+                        Mean action std: 0.65
+--------------------------------------------------------------------------------
+                         Iteration time: 0.18s
+                           Time elapsed: 0:00:00
+                                    ETA: 0:00:00
+
+################################################################################
+[1m                             Learning iteration 3/4                             [0m 
+
+                               Run name: smoke
+                            Total steps: 10752 
+                       Steps per second: 14341 
+                        Collection time: 0.148s 
+                          Learning time: 0.039s 
+                        Mean value loss: 0.0001
+                    Mean surrogate loss: -0.0472
+                      Mean entropy loss: 11.8732
+                Mean velocity_rmse loss: 0.0965
+                Mean friction_rmse loss: 0.2170
+                            Mean reward: 0.02
+                    Mean episode length: 40.38
+                        Mean action std: 0.65
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.3862
+            Episode_Metrics/swing_force: 0.5771
+               Episode_Termination/time: 1.0000
+             Episode_Metrics/stance_vel: 0.9968
+                     Episode_Reward/mob: 0.0012
+               Episode_Termination/fall: 0.0000
+                    Episode_Metrics/yaw: 0.4236
+--------------------------------------------------------------------------------
+                         Iteration time: 0.19s
+                           Time elapsed: 0:00:01
+                                    ETA: 0:00:00
+

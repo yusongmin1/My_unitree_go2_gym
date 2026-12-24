@@ -1,0 +1,636 @@
+[INFO] Training with: device=cuda:0, seed=42, rank=0
+[INFO] Logging experiment in directory: /home/zju/Documents/ChatGPT/New project/go2_wtw/logs/rsl_rl/go2_wtw/2026-12-22_14-40-42_mob
+Setting seed: 42
+
++---------------------------------+
+|         Base Environment        |
++------------------------+--------+
+| Property               | Value  |
++------------------------+--------+
+| Number of environments | 4096   |
+| Environment device     | cuda:0 |
+| Environment seed       | 42     |
+| Physics step-size      | 0.005  |
+| Environment step-size  | 0.02   |
++------------------------+--------+
+
+[INFO] <EventManager> contains 3 active terms.
++-------------------------------------+
+| Active Event Terms in Mode: 'reset' |
++-------+-----------------------------+
+| Index | Name                        |
++-------+-----------------------------+
+|   0   | reset_scene_to_default      |
+|   1   | joint_reset                 |
++-------+-----------------------------+
++-------------------------------------------+
+|   Active Event Terms in Mode: 'interval'  |
++-------+---------+-------------------------+
+| Index | Name    | Interval time range (s) |
++-------+---------+-------------------------+
+|   0   | gravity |        (4.0, 4.0)       |
+|   1   | push    |        (5.0, 8.0)       |
++-------+---------+-------------------------+
++---------------------------------------+
+| Active Event Terms in Mode: 'startup' |
++-----------+---------------------------+
+|   Index   | Name                      |
++-----------+---------------------------+
+|     0     | foot_damping              |
+|     1     | motors                    |
+|     2     | trunk_mass                |
+|     3     | foot_friction             |
+|     4     | encoder_bias              |
++-----------+---------------------------+
++-----------------------------+
+| Domain Randomization Fields |
++-------+---------------------+
+| Index | Field Name          |
++-------+---------------------+
+|   0   | geom_solref         |
+|   1   | actuator_gainprm    |
+|   2   | actuator_biasprm    |
+|   3   | actuator_forcerange |
+|   4   | body_mass           |
+|   5   | body_subtreemass    |
+|   6   | dof_invweight0      |
+|   7   | body_invweight0     |
+|   8   | tendon_length0      |
+|   9   | tendon_invweight0   |
+|   10  | actuator_acc0       |
+|   11  | geom_friction       |
++-------+---------------------+
+
+[INFO] <CommandManager> contains 1 active terms.
++----------------------+
+| Active Command Terms |
++-------+------+-------+
+| Index | Name |  Type |
++-------+------+-------+
+|   0   | mob  |  MoB  |
++-------+------+-------+
+
+[INFO] <ActionManager> contains 1 active terms.
++---------------------------------+
+| Active Action Terms (shape: 12) |
++-------+-----------+-------------+
+| Index | Name      |   Dimension |
++-------+-----------+-------------+
+|   0   | position  |          12 |
++-------+-----------+-------------+
+
+[INFO] <ObservationManager> contains 2 groups.
++-------------------------------------------------------------+
+| Active Observation Terms in Group: 'actor' (shape: (1620,)) |
++----------+-------------+------------------------------------+
+|  Index   | Name        |               Shape                |
++----------+-------------+------------------------------------+
+|    0     | history     |        (1620,)  ← 30×(54,)         |
++----------+-------------+------------------------------------+
++------------------------------------------------------------+
+| Active Observation Terms in Group: 'critic' (shape: (66,)) |
++-------------------+-------------------+--------------------+
+|       Index       | Name              |       Shape        |
++-------------------+-------------------+--------------------+
+|         0         | state             |       (66,)        |
++-------------------+-------------------+--------------------+
+
+[INFO] <TerminationManager> contains 2 active terms.
++--------------------------+
+| Active Termination Terms |
++-------+------+-----------+
+| Index | Name |  Time Out |
++-------+------+-----------+
+|   0   | time |    True   |
+|   1   | fall |   False   |
++-------+------+-----------+
+
+[INFO] <RewardManager> contains 1 active terms.
++-----------------------+
+|  Active Reward Terms  |
++-------+------+--------+
+| Index | Name | Weight |
++-------+------+--------+
+|   0   | mob  |    1.0 |
++-------+------+--------+
+
+[INFO] <NullCurriculumManager> (inactive)
+[INFO] <MetricsManager> contains 5 active terms.
++-----------------------+
+|  Active Metrics Terms |
++-------+---------------+
+| Index | Name          |
++-------+---------------+
+|   0   | linear        |
+|   1   | yaw           |
+|   2   | swing_force   |
+|   3   | stance_vel    |
+|   4   | grid_coverage |
++-------+---------------+
+
+[INFO] <NullRecorderManager> (inactive)
+/home/zju/miniconda3/lib/python3.13/site-packages/mjlab/managers/event_manager.py:329: UserWarning: dr.body_mass only randomizes mass and leaves the inertia tensor unchanged. For a physically consistent density change, use dr.pseudo_inertia(alpha_range=...) instead, which scales both mass and inertia together. dr.body_mass is only appropriate when modelling a point mass added at the COM.
+  term_cfg.func(self._env, env_ids, **term_cfg.params)
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+	 actor :  ('actor',)
+	 critic :  ('critic',)
+--------------------------------------------------------------------------------
+Actor Model: Actor(
+  (obs_normalizer): Identity()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=1624, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=12, bias=True)
+  )
+  (estimator): MLP(
+    (0): Linear(in_features=1620, out_features=256, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=256, out_features=128, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=128, out_features=4, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+Could not find git repository in /home/zju/miniconda3/lib/python3.13/site-packages/rsl_rl/__init__.py. Skipping.
+Could not find git repository in /home/zju/miniconda3/lib/python3.13/site-packages/mjlab/scripts/train.py. Skipping.
+################################################################################
+[1m                           Learning iteration 0/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 86016 
+                       Steps per second: 125457 
+                        Collection time: 0.500s 
+                          Learning time: 0.186s 
+                        Mean value loss: 0.8664
+                    Mean surrogate loss: 0.0354
+                      Mean entropy loss: 11.8753
+                Mean velocity_rmse loss: 0.2691
+                Mean friction_rmse loss: 0.4543
+                            Mean reward: 0.01
+                    Mean episode length: 10.39
+                        Mean action std: 0.65
+                    Episode_Metrics/yaw: 0.4229
+            Episode_Metrics/swing_force: 0.6581
+             Episode_Metrics/stance_vel: 0.9919
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0006
+               Episode_Termination/time: 3.3500
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.3089
+--------------------------------------------------------------------------------
+                         Iteration time: 0.69s
+                           Time elapsed: 0:00:00
+                                    ETA: 5:42:47
+
+################################################################################
+[1m                           Learning iteration 1/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 172032 
+                       Steps per second: 189783 
+                        Collection time: 0.353s 
+                          Learning time: 0.100s 
+                        Mean value loss: 0.0433
+                    Mean surrogate loss: -0.0041
+                      Mean entropy loss: 11.8840
+                Mean velocity_rmse loss: 0.2238
+                Mean friction_rmse loss: 0.3044
+                            Mean reward: 0.02
+                    Mean episode length: 31.66
+                        Mean action std: 0.65
+                    Episode_Metrics/yaw: 0.4716
+            Episode_Metrics/swing_force: 0.5844
+             Episode_Metrics/stance_vel: 0.9952
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0012
+               Episode_Termination/time: 4.4286
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.3152
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:01
+                                    ETA: 4:44:41
+
+################################################################################
+[1m                           Learning iteration 2/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 258048 
+                       Steps per second: 190732 
+                        Collection time: 0.349s 
+                          Learning time: 0.102s 
+                        Mean value loss: 0.0258
+                    Mean surrogate loss: -0.0101
+                      Mean entropy loss: 11.9271
+                Mean velocity_rmse loss: 0.1134
+                Mean friction_rmse loss: 0.2241
+                            Mean reward: 0.03
+                    Mean episode length: 50.15
+                        Mean action std: 0.66
+                    Episode_Metrics/yaw: 0.4777
+            Episode_Metrics/swing_force: 0.5750
+             Episode_Metrics/stance_vel: 0.9964
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0016
+               Episode_Termination/time: 3.7143
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2827
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:01
+                                    ETA: 4:24:56
+
+################################################################################
+[1m                           Learning iteration 3/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 344064 
+                       Steps per second: 190541 
+                        Collection time: 0.350s 
+                          Learning time: 0.101s 
+                        Mean value loss: 0.0155
+                    Mean surrogate loss: -0.0122
+                      Mean entropy loss: 11.9985
+                Mean velocity_rmse loss: 0.1167
+                Mean friction_rmse loss: 0.2565
+                            Mean reward: 0.03
+                    Mean episode length: 69.53
+                        Mean action std: 0.66
+                    Episode_Metrics/yaw: 0.3850
+            Episode_Metrics/swing_force: 0.5687
+             Episode_Metrics/stance_vel: 0.9966
+               Episode_Termination/fall: 0.0476
+                     Episode_Reward/mob: 0.0015
+               Episode_Termination/time: 3.3810
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2055
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:02
+                                    ETA: 4:15:07
+
+################################################################################
+[1m                           Learning iteration 4/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 430080 
+                       Steps per second: 188472 
+                        Collection time: 0.354s 
+                          Learning time: 0.102s 
+                        Mean value loss: 0.0195
+                    Mean surrogate loss: -0.0116
+                      Mean entropy loss: 12.0644
+                Mean velocity_rmse loss: 0.0724
+                Mean friction_rmse loss: 0.1938
+                            Mean reward: 0.04
+                    Mean episode length: 92.79
+                        Mean action std: 0.66
+                    Episode_Metrics/yaw: 0.4214
+            Episode_Metrics/swing_force: 0.5596
+             Episode_Metrics/stance_vel: 0.9974
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0019
+               Episode_Termination/time: 4.1905
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2760
+--------------------------------------------------------------------------------
+                         Iteration time: 0.46s
+                           Time elapsed: 0:00:02
+                                    ETA: 4:09:43
+
+################################################################################
+[1m                           Learning iteration 5/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 516096 
+                       Steps per second: 189369 
+                        Collection time: 0.352s 
+                          Learning time: 0.102s 
+                        Mean value loss: 0.0163
+                    Mean surrogate loss: -0.0132
+                      Mean entropy loss: 12.1424
+                Mean velocity_rmse loss: 0.0822
+                Mean friction_rmse loss: 0.1870
+                            Mean reward: 0.04
+                    Mean episode length: 110.44
+                        Mean action std: 0.67
+                    Episode_Metrics/yaw: 0.4518
+            Episode_Metrics/swing_force: 0.5603
+             Episode_Metrics/stance_vel: 0.9977
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0023
+               Episode_Termination/time: 3.0952
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.3201
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:02
+                                    ETA: 4:05:56
+
+################################################################################
+[1m                           Learning iteration 6/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 602112 
+                       Steps per second: 190698 
+                        Collection time: 0.349s 
+                          Learning time: 0.102s 
+                        Mean value loss: 0.0185
+                    Mean surrogate loss: -0.0120
+                      Mean entropy loss: 12.2092
+                Mean velocity_rmse loss: 0.0738
+                Mean friction_rmse loss: 0.1580
+                            Mean reward: 0.04
+                    Mean episode length: 136.81
+                        Mean action std: 0.67
+                    Episode_Metrics/yaw: 0.4362
+            Episode_Metrics/swing_force: 0.5580
+             Episode_Metrics/stance_vel: 0.9977
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0020
+               Episode_Termination/time: 4.7619
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2425
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:03
+                                    ETA: 4:03:00
+
+################################################################################
+[1m                           Learning iteration 7/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 688128 
+                       Steps per second: 189126 
+                        Collection time: 0.353s 
+                          Learning time: 0.102s 
+                        Mean value loss: 0.0174
+                    Mean surrogate loss: -0.0129
+                      Mean entropy loss: 12.2820
+                Mean velocity_rmse loss: 0.0703
+                Mean friction_rmse loss: 0.1506
+                            Mean reward: 0.05
+                    Mean episode length: 157.85
+                        Mean action std: 0.68
+                    Episode_Metrics/yaw: 0.4809
+            Episode_Metrics/swing_force: 0.5600
+             Episode_Metrics/stance_vel: 0.9977
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0027
+               Episode_Termination/time: 4.8095
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.3083
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:03
+                                    ETA: 4:01:02
+
+################################################################################
+[1m                           Learning iteration 8/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 774144 
+                       Steps per second: 190261 
+                        Collection time: 0.351s 
+                          Learning time: 0.101s 
+                        Mean value loss: 0.0185
+                    Mean surrogate loss: -0.0118
+                      Mean entropy loss: 12.3630
+                Mean velocity_rmse loss: 0.0687
+                Mean friction_rmse loss: 0.1501
+                            Mean reward: 0.05
+                    Mean episode length: 176.87
+                        Mean action std: 0.68
+                    Episode_Metrics/yaw: 0.4471
+            Episode_Metrics/swing_force: 0.5603
+             Episode_Metrics/stance_vel: 0.9978
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0030
+               Episode_Termination/time: 4.0476
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.3717
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:04
+                                    ETA: 3:59:21
+
+################################################################################
+[1m                           Learning iteration 9/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 860160 
+                       Steps per second: 189154 
+                        Collection time: 0.353s 
+                          Learning time: 0.102s 
+                        Mean value loss: 0.0803
+                    Mean surrogate loss: -0.0122
+                      Mean entropy loss: 12.4113
+                Mean velocity_rmse loss: 0.0653
+                Mean friction_rmse loss: 0.1361
+                            Mean reward: 0.06
+                    Mean episode length: 199.31
+                        Mean action std: 0.68
+                    Episode_Metrics/yaw: 0.5023
+            Episode_Metrics/swing_force: 0.5596
+             Episode_Metrics/stance_vel: 0.9979
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0030
+               Episode_Termination/time: 4.3333
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.3125
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:04
+                                    ETA: 3:58:08
+
+################################################################################
+[1m                          Learning iteration 10/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 946176 
+                       Steps per second: 186571 
+                        Collection time: 0.354s 
+                          Learning time: 0.107s 
+                        Mean value loss: 0.0352
+                    Mean surrogate loss: -0.0143
+                      Mean entropy loss: 12.4657
+                Mean velocity_rmse loss: 0.0734
+                Mean friction_rmse loss: 0.1350
+                            Mean reward: 0.07
+                    Mean episode length: 216.23
+                        Mean action std: 0.69
+                    Episode_Metrics/yaw: 0.4742
+            Episode_Metrics/swing_force: 0.5625
+             Episode_Metrics/stance_vel: 0.9978
+               Episode_Termination/fall: 0.0000
+                     Episode_Reward/mob: 0.0032
+               Episode_Termination/time: 3.4000
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2718
+--------------------------------------------------------------------------------
+                         Iteration time: 0.46s
+                           Time elapsed: 0:00:05
+                                    ETA: 3:57:26
+
+################################################################################
+[1m                          Learning iteration 11/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 1032192 
+                       Steps per second: 185141 
+                        Collection time: 0.363s 
+                          Learning time: 0.102s 
+                        Mean value loss: 0.0359
+                    Mean surrogate loss: -0.0132
+                      Mean entropy loss: 12.5132
+                Mean velocity_rmse loss: 0.0693
+                Mean friction_rmse loss: 0.1360
+                            Mean reward: 0.07
+                    Mean episode length: 238.06
+                        Mean action std: 0.69
+                    Episode_Metrics/yaw: 0.4599
+            Episode_Metrics/swing_force: 0.5587
+             Episode_Metrics/stance_vel: 0.9976
+               Episode_Termination/fall: 0.0476
+                     Episode_Reward/mob: 0.0034
+               Episode_Termination/time: 4.1429
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2938
+--------------------------------------------------------------------------------
+                         Iteration time: 0.46s
+                           Time elapsed: 0:00:05
+                                    ETA: 3:56:59
+
+################################################################################
+[1m                          Learning iteration 12/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 1118208 
+                       Steps per second: 187417 
+                        Collection time: 0.357s 
+                          Learning time: 0.102s 
+                        Mean value loss: 0.0440
+                    Mean surrogate loss: -0.0134
+                      Mean entropy loss: 12.5708
+                Mean velocity_rmse loss: 0.0834
+                Mean friction_rmse loss: 0.1377
+                            Mean reward: 0.08
+                    Mean episode length: 241.08
+                        Mean action std: 0.69
+                    Episode_Metrics/yaw: 0.4425
+            Episode_Metrics/swing_force: 0.5748
+             Episode_Metrics/stance_vel: 0.9959
+               Episode_Termination/fall: 0.6190
+                     Episode_Reward/mob: 0.0042
+               Episode_Termination/time: 4.6190
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2878
+--------------------------------------------------------------------------------
+                         Iteration time: 0.46s
+                           Time elapsed: 0:00:06
+                                    ETA: 3:56:24
+
+################################################################################
+[1m                          Learning iteration 13/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 1204224 
+                       Steps per second: 190614 
+                        Collection time: 0.350s 
+                          Learning time: 0.101s 
+                        Mean value loss: 0.0418
+                    Mean surrogate loss: -0.0155
+                      Mean entropy loss: 12.6190
+                Mean velocity_rmse loss: 0.0989
+                Mean friction_rmse loss: 0.1412
+                            Mean reward: 0.08
+                    Mean episode length: 243.33
+                        Mean action std: 0.69
+                    Episode_Metrics/yaw: 0.4145
+            Episode_Metrics/swing_force: 0.5966
+             Episode_Metrics/stance_vel: 0.9931
+               Episode_Termination/fall: 3.1905
+                     Episode_Reward/mob: 0.0041
+               Episode_Termination/time: 4.5714
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2904
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:06
+                                    ETA: 3:55:37
+
+################################################################################
+[1m                          Learning iteration 14/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 1290240 
+                       Steps per second: 187510 
+                        Collection time: 0.357s 
+                          Learning time: 0.102s 
+                        Mean value loss: 0.0468
+                    Mean surrogate loss: -0.0147
+                      Mean entropy loss: 12.6723
+                Mean velocity_rmse loss: 0.1108
+                Mean friction_rmse loss: 0.1446
+                            Mean reward: 0.08
+                    Mean episode length: 259.32
+                        Mean action std: 0.70
+                    Episode_Metrics/yaw: 0.4152
+            Episode_Metrics/swing_force: 0.6053
+             Episode_Metrics/stance_vel: 0.9920
+               Episode_Termination/fall: 6.5238
+                     Episode_Reward/mob: 0.0038
+               Episode_Termination/time: 3.5238
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.2864
+--------------------------------------------------------------------------------
+                         Iteration time: 0.46s
+                           Time elapsed: 0:00:07
+                                    ETA: 3:55:11
+
+################################################################################
+[1m                          Learning iteration 15/30000                           [0m 
+
+                               Run name: mob
+                            Total steps: 1376256 
+                       Steps per second: 189284 
+                        Collection time: 0.352s 
+                          Learning time: 0.103s 
+                        Mean value loss: 0.0484
+                    Mean surrogate loss: -0.0136
+                      Mean entropy loss: 12.7125
+                Mean velocity_rmse loss: 0.1197
+                Mean friction_rmse loss: 0.1467
+                            Mean reward: 0.08
+                    Mean episode length: 278.53
+                        Mean action std: 0.70
+                    Episode_Metrics/yaw: 0.4186
+            Episode_Metrics/swing_force: 0.6030
+             Episode_Metrics/stance_vel: 0.9927
+               Episode_Termination/fall: 10.1905
+                     Episode_Reward/mob: 0.0043
+               Episode_Termination/time: 4.0000
+          Episode_Metrics/grid_coverage: 0.0667
+                 Episode_Metrics/linear: 0.3021
+--------------------------------------------------------------------------------
+                         Iteration time: 0.45s
+                           Time elapsed: 0:00:07
+                                    ETA: 3:54:40
+

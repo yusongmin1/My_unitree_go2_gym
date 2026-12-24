@@ -1,0 +1,211 @@
+test_rollout_and_resume (test_sim.TestEnvironment.test_rollout_and_resume) ... /home/zju/miniconda3/lib/python3.13/site-packages/mjlab/managers/event_manager.py:329: UserWarning: dr.body_mass only randomizes mass and leaves the inertia tensor unchanged. For a physically consistent density change, use dr.pseudo_inertia(alpha_range=...) instead, which scales both mass and inertia together. dr.body_mass is only appropriate when modelling a point mass added at the COM.
+  term_cfg.func(self._env, env_ids, **term_cfg.params)
+ok
+
+----------------------------------------------------------------------
+Ran 1 test in 1.669s
+
+OK
+Setting seed: 17
+
++---------------------------------+
+|         Base Environment        |
++------------------------+--------+
+| Property               | Value  |
++------------------------+--------+
+| Number of environments | 32     |
+| Environment device     | cuda:0 |
+| Environment seed       | 17     |
+| Physics step-size      | 0.005  |
+| Environment step-size  | 0.02   |
++------------------------+--------+
+
+[INFO] <EventManager> contains 3 active terms.
++-------------------------------------+
+| Active Event Terms in Mode: 'reset' |
++-------+-----------------------------+
+| Index | Name                        |
++-------+-----------------------------+
+|   0   | reset_scene_to_default      |
+|   1   | joint_reset                 |
++-------+-----------------------------+
++-------------------------------------------+
+|   Active Event Terms in Mode: 'interval'  |
++-------+---------+-------------------------+
+| Index | Name    | Interval time range (s) |
++-------+---------+-------------------------+
+|   0   | gravity |        (4.0, 4.0)       |
+|   1   | push    |        (5.0, 8.0)       |
++-------+---------+-------------------------+
++---------------------------------------+
+| Active Event Terms in Mode: 'startup' |
++-----------+---------------------------+
+|   Index   | Name                      |
++-----------+---------------------------+
+|     0     | foot_damping              |
+|     1     | motors                    |
+|     2     | trunk_mass                |
+|     3     | foot_friction             |
+|     4     | encoder_bias              |
++-----------+---------------------------+
++-----------------------------+
+| Domain Randomization Fields |
++-------+---------------------+
+| Index | Field Name          |
++-------+---------------------+
+|   0   | geom_solref         |
+|   1   | actuator_gainprm    |
+|   2   | actuator_biasprm    |
+|   3   | actuator_forcerange |
+|   4   | body_mass           |
+|   5   | body_subtreemass    |
+|   6   | dof_invweight0      |
+|   7   | body_invweight0     |
+|   8   | tendon_length0      |
+|   9   | tendon_invweight0   |
+|   10  | actuator_acc0       |
+|   11  | geom_friction       |
++-------+---------------------+
+
+[INFO] <CommandManager> contains 1 active terms.
++----------------------+
+| Active Command Terms |
++-------+------+-------+
+| Index | Name |  Type |
++-------+------+-------+
+|   0   | mob  |  MoB  |
++-------+------+-------+
+
+[INFO] <ActionManager> contains 1 active terms.
++---------------------------------+
+| Active Action Terms (shape: 12) |
++-------+-----------+-------------+
+| Index | Name      |   Dimension |
++-------+-----------+-------------+
+|   0   | position  |          12 |
++-------+-----------+-------------+
+
+[INFO] <ObservationManager> contains 2 groups.
++-------------------------------------------------------------+
+| Active Observation Terms in Group: 'actor' (shape: (1620,)) |
++----------+-------------+------------------------------------+
+|  Index   | Name        |               Shape                |
++----------+-------------+------------------------------------+
+|    0     | history     |        (1620,)  ← 30×(54,)         |
++----------+-------------+------------------------------------+
++------------------------------------------------------------+
+| Active Observation Terms in Group: 'critic' (shape: (66,)) |
++-------------------+-------------------+--------------------+
+|       Index       | Name              |       Shape        |
++-------------------+-------------------+--------------------+
+|         0         | state             |       (66,)        |
++-------------------+-------------------+--------------------+
+
+[INFO] <TerminationManager> contains 2 active terms.
++--------------------------+
+| Active Termination Terms |
++-------+------+-----------+
+| Index | Name |  Time Out |
++-------+------+-----------+
+|   0   | time |    True   |
+|   1   | fall |   False   |
++-------+------+-----------+
+
+[INFO] <RewardManager> contains 1 active terms.
++-----------------------+
+|  Active Reward Terms  |
++-------+------+--------+
+| Index | Name | Weight |
++-------+------+--------+
+|   0   | mob  |    1.0 |
++-------+------+--------+
+
+[INFO] <NullCurriculumManager> (inactive)
+[INFO] <MetricsManager> contains 5 active terms.
++-----------------------+
+|  Active Metrics Terms |
++-------+---------------+
+| Index | Name          |
++-------+---------------+
+|   0   | linear        |
+|   1   | yaw           |
+|   2   | swing_force   |
+|   3   | stance_vel    |
+|   4   | grid_coverage |
++-------+---------------+
+
+[INFO] <NullRecorderManager> (inactive)
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+	 actor :  ('actor',)
+	 critic :  ('critic',)
+--------------------------------------------------------------------------------
+Actor Model: Actor(
+  (obs_normalizer): Identity()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=1624, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=12, bias=True)
+  )
+  (estimator): MLP(
+    (0): Linear(in_features=1620, out_features=256, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=256, out_features=128, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=128, out_features=4, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+	 actor :  ('actor',)
+	 critic :  ('critic',)
+--------------------------------------------------------------------------------
+Actor Model: Actor(
+  (obs_normalizer): Identity()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=1624, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=12, bias=True)
+  )
+  (estimator): MLP(
+    (0): Linear(in_features=1620, out_features=256, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=256, out_features=128, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=128, out_features=4, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)

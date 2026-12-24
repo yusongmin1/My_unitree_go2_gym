@@ -1,0 +1,138 @@
+
++---------------------------------+
+|         Base Environment        |
++------------------------+--------+
+| Property               | Value  |
++------------------------+--------+
+| Number of environments | 72     |
+| Environment device     | cuda:0 |
+| Environment seed       | None   |
+| Physics step-size      | 0.005  |
+| Environment step-size  | 0.02   |
++------------------------+--------+
+
+[INFO] <EventManager> contains 1 active terms.
++-------------------------------------+
+| Active Event Terms in Mode: 'reset' |
++-------+-----------------------------+
+| Index | Name                        |
++-------+-----------------------------+
+|   0   | reset_scene_to_default      |
++-------+-----------------------------+
+
+[INFO] <CommandManager> contains 1 active terms.
++----------------------+
+| Active Command Terms |
++-------+------+-------+
+| Index | Name |  Type |
++-------+------+-------+
+|   0   | mob  |  MoB  |
++-------+------+-------+
+
+[INFO] <ActionManager> contains 1 active terms.
++---------------------------------+
+| Active Action Terms (shape: 12) |
++-------+-----------+-------------+
+| Index | Name      |   Dimension |
++-------+-----------+-------------+
+|   0   | position  |          12 |
++-------+-----------+-------------+
+
+[INFO] <ObservationManager> contains 2 groups.
++-------------------------------------------------------------+
+| Active Observation Terms in Group: 'actor' (shape: (1620,)) |
++----------+-------------+------------------------------------+
+|  Index   | Name        |               Shape                |
++----------+-------------+------------------------------------+
+|    0     | history     |        (1620,)  ← 30×(54,)         |
++----------+-------------+------------------------------------+
++------------------------------------------------------------+
+| Active Observation Terms in Group: 'critic' (shape: (66,)) |
++-------------------+-------------------+--------------------+
+|       Index       | Name              |       Shape        |
++-------------------+-------------------+--------------------+
+|         0         | state             |       (66,)        |
++-------------------+-------------------+--------------------+
+
+[INFO] <TerminationManager> contains 2 active terms.
++--------------------------+
+| Active Termination Terms |
++-------+------+-----------+
+| Index | Name |  Time Out |
++-------+------+-----------+
+|   0   | time |    True   |
+|   1   | fall |   False   |
++-------+------+-----------+
+
+[INFO] <RewardManager> contains 1 active terms.
++-----------------------+
+|  Active Reward Terms  |
++-------+------+--------+
+| Index | Name | Weight |
++-------+------+--------+
+|   0   | mob  |    1.0 |
++-------+------+--------+
+
+[INFO] <NullCurriculumManager> (inactive)
+[INFO] <MetricsManager> contains 5 active terms.
++-----------------------+
+|  Active Metrics Terms |
++-------+---------------+
+| Index | Name          |
++-------+---------------+
+|   0   | linear        |
+|   1   | yaw           |
+|   2   | swing_force   |
+|   3   | stance_vel    |
+|   4   | grid_coverage |
++-------+---------------+
+
+[INFO] <NullRecorderManager> (inactive)
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+	 actor :  ('actor',)
+	 critic :  ('critic',)
+--------------------------------------------------------------------------------
+Actor Model: Actor(
+  (obs_normalizer): Identity()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=1624, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=12, bias=True)
+  )
+  (estimator): MLP(
+    (0): Linear(in_features=1620, out_features=256, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=256, out_features=128, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=128, out_features=4, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): EmpiricalNormalization()
+  (mlp): MLP(
+    (0): Linear(in_features=66, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+Checkpoint /home/zju/Documents/ChatGPT/New project/go2_wtw/logs/rsl_rl/go2_wtw/2026-12-22_14-43-04_go2_mob/model_0.pt
+gait   Hz  cmd_vx     vx     vy    yaw height contact abs_W alive_s
+Pronk  3     0.0 -0.001  0.000 -0.001  0.229  0.567  0.258   1.60
+Pronk  3     1.0 -0.001 -0.000 -0.001  0.229  0.567  0.273   1.60
+Trot   3     0.0 -0.001  0.000 -0.002  0.228  0.500  0.310   1.60
+Trot   3     1.0 -0.001  0.000 -0.002  0.228  0.500  0.300   1.60
+Bound  3     0.0 -0.001  0.000 -0.002  0.228  0.500  0.306   1.60
+Bound  3     1.0 -0.001  0.000 -0.002  0.228  0.500  0.262   1.60
+Pace   3     0.0 -0.001  0.000 -0.002  0.228  0.500  0.294   1.60
+Pace   3     1.0 -0.001  0.000 -0.001  0.228  0.500  0.304   1.60
+72 cases saved to /home/zju/Documents/ChatGPT/New project/go2_wtw/logs/rsl_rl/go2_wtw/2026-12-22_14-43-04_go2_mob/model_0.csv
