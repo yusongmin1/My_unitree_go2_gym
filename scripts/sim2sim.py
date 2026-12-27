@@ -80,8 +80,8 @@ class HistoryPolicy:
         return self.network(self.frames.flatten(1))
 
 
-def load_policy(path=None, him=False):
-    candidate, state = resolve_checkpoint(path, him)
+def load_policy(path=None, him=False, noref=False):
+    candidate, state = resolve_checkpoint(path, him, noref)
     if him:
         print(f"Loaded HIM {candidate}")
         return HistoryPolicy(state), candidate
@@ -231,7 +231,8 @@ def run_mujoco(policy, cfg, checkpoint_name):
             with torch.no_grad():
                 action = policy(obs).clamp(
                     -cfg.robot_config.clip_actions, cfg.robot_config.clip_actions)[0].numpy()
-            target = command.reference()[0].numpy() + cfg.robot_config.action_scale * action
+            base = index["default"] if cfg.noref else command.reference()[0].numpy()
+            target = base + cfg.robot_config.action_scale * action
             if not np.isfinite(target).all():
                 raise FloatingPointError("Non-finite policy output")
             last_action = action
@@ -258,10 +259,18 @@ def main():
     parser.add_argument("--load_model", "--checkpoint", dest="checkpoint", type=Path,
                         help="Checkpoint path. Default: latest training checkpoint")
     parser.add_argument("--him", action="store_true", help="Load a HIM checkpoint (go2_stand_him)")
+    parser.add_argument("--noref", action="store_true",
+                        help="Task without reference motion: targets are offsets from the default pose")
     args = parser.parse_args()
     torch.set_num_threads(1)
-    policy, candidate = load_policy(args.checkpoint, args.him)
-    run_mujoco(policy, Sim2simCfg(), candidate.name)
+    policy, candidate = load_policy(args.checkpoint, args.him, args.noref)
+    cfg = Sim2simCfg()
+    cfg.noref = args.noref
+    if args.noref:
+        from go2_stand import NOREF_ACTION_SCALE
+        cfg.robot_config.action_scale = np.tile([NOREF_ACTION_SCALE[f".*{j}_joint"]
+                                                 for j in ("hip", "thigh", "calf")], 4)
+    run_mujoco(policy, cfg, candidate.name)
 
 
 if __name__ == "__main__":

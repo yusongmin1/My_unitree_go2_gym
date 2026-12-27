@@ -10,8 +10,18 @@ from mjlab.tasks.registry import load_env_cfg
 from go2_stand import TASK, LEGS, ACTOR_DIM, EXPERIMENT
 from go2_stand.robot import spec
 from go2_stand.objectives import twist, gravity_error, hip_deviation, contacts
+from go2_stand.motion import FREQUENCY, TRANSITION_S
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+
+def transition_steps(start, target, dt=.02):
+    """Control steps for the float32 support blend to reach the target mode (1e-5)."""
+    t, step, n = torch.full((1,), float(start)), dt / TRANSITION_S, 0
+    while abs(t.item() - target) >= 1e-5:
+        t += (target - t).clamp(-step, step)
+        n += 1
+    return n
 
 
 class TestSwitch(unittest.TestCase):
@@ -39,7 +49,10 @@ class TestSwitch(unittest.TestCase):
         self.term.set_command(0)
         for _ in range(10):
             self.term.compute(.02)
-        for mode, steps in ((1, 40), (2, 80), (0, 40), (2, 40), (1, 80), (0, 40)):
+        blend = 0
+        for mode in (1, 2, 0, 2, 1, 0):
+            target = (0, 1, -1)[mode]
+            steps, blend = transition_steps(blend, target), target
             torch.testing.assert_close(penalty(), torch.full((8,), -.5))
             self.term.set_command(mode)
             for _ in range(steps):
@@ -167,10 +180,12 @@ class TestSwitch(unittest.TestCase):
         np.testing.assert_allclose(twist(data, index["root"]), [1., -1., 2.])
 
     def test_neutral_hips(self):
-        self.assertTrue((self.term.table[:, ::3] == 0.).all())
+        # Hips follow TO only while walking; standing and stance-change references keep them at 0.
+        self.assertTrue((self.term.quad[::3] == 0.).all())
+        self.assertTrue((self.term.stance_q[..., ::3] == 0.).all())
         cfg = self.cfg.actions["residual"]
         self.assertLess(cfg.scale[".*hip_joint"] * 3., math.radians(10.))
-        q = torch.zeros(4, 12)
+        q = torch.zeros(8, 12)
         q[0, 1::3] = 1.
         q[1, ::3] = math.radians(3.)
         q[2, ::3] = math.radians(-3.)
@@ -194,43 +209,87 @@ class TestSwitch(unittest.TestCase):
         for leg in LEGS:
             self.assertAlmostEqual(data.site(leg).xpos[2], .022, delta=.001)
 
-    def test_nominal_transfer(self):
-        # Isolate sagittal push-off from the alternating gait and PPO residual.
+    def test_armature(self):
         from mjlab.scene import Scene
         self.cfg.scene.num_envs = 1
         model = Scene(self.cfg.scene, device="cpu").compile()
         self.cfg.sim.mujoco.apply(model)
         for actual, expected in zip(model.dof_armature[6:], [.004481386, .004481386, .016520181] * 4, strict=True):
             self.assertAlmostEqual(actual, expected)
-        order = model.actuator_trnid[:, 0] - 1
-        for mode, direction in ((1, -1.), (2, 1.)):
-            data = mujoco.MjData(model)
-            data.qpos[:7] = [0., 0., .3141, 1., 0., 0., 0.]
-            data.qpos[7:] = [0., .82, -1.64] * 4
-            self.term.reset(self.ids)
-            self.term.cfg.frequency = 0.
-            self.term.phase.zero_()
-            self.term.set_command(mode)
-            for frame in range(49):
-                self.term.compute(.0 if frame == 0 else .02)
-                data.ctrl[:] = self.term.reference()[0].numpy()[order]
-                mujoco.mj_step(model, data, nstep=4)
-            angle = direction * 2 * math.atan2(data.qpos[5], data.qpos[3])
-            self.assertAlmostEqual(angle, math.radians(78), delta=.17)
-            self.assertAlmostEqual(data.qpos[2], .516, delta=.05)
+
+    def test_reference_data(self):
+        t = self.term
+        torch.testing.assert_close(t.reference(), t.quad.expand(8, 12))
+        torch.testing.assert_close(t.posture()[1], t.quad_height.expand(8))
+        for mode, side in ((1, 0), (2, 1)):
+            t.reset(self.ids)
+            t.compute(0., self.ids)
+            t.set_command(mode)
+            previous = t.reference()
+            for _ in range(transition_steps(0, 1)):
+                t.compute(.02)
+                current = t.reference()
+                # Biped marching lifts start only beyond half the blend and stay small.
+                self.assertLess(float((current - previous).abs().max()), .2)
+                previous = current
+            # The hold matches the AnyFlip stance end, apart from the marching lift.
+            end = t.stance_q[side, 0, -1].expand(8, 12)
+            torch.testing.assert_close(current[:, ::3], end[:, ::3])
+            self.assertLess(float((current - end).abs().max()), .26)
+            pitch, height = t.posture()
+            torch.testing.assert_close(pitch, t.stance_pitch[side, 0, -1].expand(8))
+            torch.testing.assert_close(height, t.stance_height[side, 0, -1].expand(8))
+            self.assertAlmostEqual(float(pitch[0].abs()), math.pi / 2, delta=.01)
+
+    def test_free_legs(self):
+        from go2_stand.objectives import free_legs
+        t = self.term
+        default = torch.tensor([0., .82, -1.64]).repeat(8, 4)
+        q = default.clone()
+        q[:, 2] += .5   # FL calf
+        q[:, 8] += .5   # RL calf
+        self.env.scene["robot"].data = SimpleNamespace(joint_pos=q, default_joint_pos=default)
+        self.assertTrue((free_legs(self.env) == 0.).all())
+        self.assertGreater(self.cfg.rewards["free_legs"].weight, 0.)
+        self.assertLess(self.cfg.rewards["free_legs"].weight, self.cfg.rewards["height"].weight)
+        for mode in (1, 2):
+            t.set_command(mode)
+            t.compute(.02)
+            # Mid-transition the raised legs follow the stance clip instead.
+            self.assertTrue((free_legs(self.env) == 0.).all())
+            for _ in range(transition_steps(1, -1)):
+                t.compute(.02)
+            # Only the raised pair counts: one calf off by 0.5 rad.
+            torch.testing.assert_close(free_legs(self.env), torch.full((8,), math.exp(-.25)))
+
+    def test_trot_reference(self):
+        t = self.term
+        t.set_command(0, .6)
+        q = []
+        for _ in range(round(1 / (FREQUENCY * .02))):
+            t.compute(.02)
+            q.append(t.reference()[0])
+        q = torch.stack(q)
+        # One TO cycle: each diagonal pair bends its knee once, half a cycle apart.
+        fl, fr = q[:, 2], q[:, 5]
+        self.assertGreater(float(q[:, 1::3].max() - q[:, 1::3].min()), .2)
+        self.assertGreater(abs(int(fl.argmin()) - int(fr.argmin())), 6)
+        torch.testing.assert_close(q[:, 2], q[:, 11], atol=.05, rtol=0.)
 
     def test_commands(self):
         t = self.term
         self.assertTrue((t.command[:, 3] == 1).all())
         self.assertTrue((t.command[:, :3] == 0).all())
-        for mode, target, frames in ((1, 1, 41), (2, -1, 81), (0, 0, 41)):
+        blend = 0
+        for mode, target in ((1, 1), (2, -1), (0, 0)):
+            frames, blend = transition_steps(blend, target), target
             t.set_command(mode, .25, -.1, .2)
             for _ in range(frames):
                 prev = t.command[:, 6].clone()
                 t.compute(.02)
-                self.assertLessEqual(float((t.command[:, 6] - prev).abs().max()), .02501)
+                self.assertLessEqual(float((t.command[:, 6] - prev).abs().max()), .02 / TRANSITION_S + 1e-5)
                 self.assertTrue(t.reference().isfinite().all())
-            self.assertTrue((t.command[:, 6] == target).all())
+            self.assertTrue(((t.command[:, 6] - target).abs() < 1e-5).all())
             self.assertTrue((t.command[:, 3 + mode] == 1).all())
             torch.testing.assert_close(t.command[0, :3], torch.tensor([.25, -.1, .2]))
         t.set_command(2)
@@ -335,13 +394,12 @@ class TestSwitch(unittest.TestCase):
             t.compute(.02)
             self.assertFalse(t.gait()[1].any())
         torch.testing.assert_close(t.phase, phase)
-        torch.testing.assert_close(t.reference(), t.table[4].expand(8, 12))
+        torch.testing.assert_close(t.reference(), t.quad.expand(8, 12))
 
         from go2_stand.objectives import stand_still
-        default = torch.tensor([0., .82, -1.64]).repeat(8, 4)
-        q = default.clone()
+        q = t.reference().clone()
         q[:, 2] += .1
-        self.env.scene["robot"].data = SimpleNamespace(joint_pos=q, default_joint_pos=default)
+        self.env.scene["robot"].data = SimpleNamespace(joint_pos=q)
         t.set_command(0, vx=.2, env_ids=self.ids[:4])
         torch.testing.assert_close(stand_still(self.env), torch.tensor([0.] * 4 + [.01] * 4))
         self.assertLess(self.cfg.rewards["stand_still"].weight, 0.)
@@ -351,7 +409,7 @@ class TestSwitch(unittest.TestCase):
         torch.testing.assert_close(t.command[:, 7:].norm(dim=1), torch.ones(8))
         self.assertFalse(t.standing().any())
         t.compute(.02)
-        torch.testing.assert_close(t.phase, (phase + .036) % 1.)
+        torch.testing.assert_close(t.phase, (phase + FREQUENCY * .02) % 1.)
         # A biped hold at zero speed keeps marching.
         t.set_command(1)
         t.compute(.02)
@@ -361,7 +419,7 @@ class TestSwitch(unittest.TestCase):
         t = self.term
         for mode, expected in ((1, [0,0,1,1]), (2, [1,1,0,0])):
             t.set_command(mode)
-            for _ in range(81):
+            for _ in range(transition_steps(1, -1)):
                 t.compute(.02)
             cycles = []
             for _ in range(30):
@@ -405,11 +463,12 @@ class TestSwitch(unittest.TestCase):
         self.assertTrue(text.startswith("start\n") and text.endswith("end\n"))
 
     def test_vertical_heading(self):
-        for mode, sign in ((1, -1), (2, 1)):
-            p = sign * math.radians(78)
+        for mode in (1, 2):
             self.term.set_command(mode)
-            for _ in range(81):
+            for _ in range(transition_steps(1, -1)):
                 self.term.compute(.02)
+            p = float(self.term.posture()[0][0])
+            self.assertAlmostEqual(abs(p), math.radians(90), delta=.01)
             self.env.scene["robot"].data = SimpleNamespace(
                 root_link_quat_w=torch.tensor([[math.cos(p/2), 0., math.sin(p/2), 0.]]),
                 root_link_lin_vel_w=torch.tensor([[.3, -.2, .4]]),

@@ -24,7 +24,7 @@ def him_velocity(env):
 
 
 def gravity_error(env):
-    pitch = -math.radians(78) * cmd(env).command[:, 6]
+    pitch, _ = cmd(env).posture()
     g = env.scene["robot"].data.projected_gravity_b
     return (2 + 2 * (g[:, 2] * pitch.cos() - g[:, 0] * pitch.sin())).clamp_min(0.)
 
@@ -35,7 +35,7 @@ def pose(env):
 
 
 def height(env):
-    target = .31 + .205 * cmd(env).command[:, 6].abs()
+    _, target = cmd(env).posture()
     return torch.exp(-((env.scene["robot"].data.root_link_pos_w[:, 2] - target) / .095)**2)
 
 
@@ -103,10 +103,21 @@ def lin_vel_z(env, ramp_s):
 
 
 def stand_still(env):
-    """Joint offset from the default pose during a zero-velocity quad hold."""
+    """Joint offset from the reference pose during a zero-velocity quad hold."""
+    term = cmd(env)
+    offset = (env.scene["robot"].data.joint_pos - term.reference()).square().sum(1)
+    return term.standing() * offset
+
+
+def free_legs(env):
+    """Raised pair near the default joint angles while holding a biped stance."""
+    term = cmd(env)
+    t = term.command[:, 6]
     data = env.scene["robot"].data
-    offset = (data.joint_pos - data.default_joint_pos).square().sum(1)
-    return cmd(env).standing() * offset
+    raised = torch.where(t[:, None] > 0, term.front, ~term.front).repeat_interleave(3, dim=1)
+    err = ((data.joint_pos - data.default_joint_pos).square() * raised).sum(1)
+    hold = term.at_target_mode() & (t.abs() > .99)
+    return hold * torch.exp(-err)
 
 
 def fallen(env):
@@ -158,8 +169,8 @@ def hip_angles(env):
 
 
 def hip_deviation(env):
-    # Regularize measured angles. Penalize excursions beyond 6 degrees more.
-    q = hip_angles(env)
+    # Regularize measured angles around the reference. Penalize excursions beyond 6 degrees more.
+    q = hip_angles(env) - cmd(env).reference()[:, 0::3]
     return (q.square() + 3. * (q.abs() - math.radians(6.)).relu().square()).mean(1)
 
 

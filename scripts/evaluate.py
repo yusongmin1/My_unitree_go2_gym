@@ -6,15 +6,22 @@ import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
-from go2_stand import TASK, ACTOR_DIM
+from go2_stand import HIM_TASK, NOREF_HIM_TASK, NOREF_TASK, TASK, ACTOR_DIM
 from go2_stand.checkpoints import resolve_checkpoint
 from go2_stand import objectives as obj
 
 
+def current_frame(obs):
+    # HIM actors observe (N, history, 51) with the newest frame last.
+    return obs if obs.dim() == 2 else obs[:, -1]
+
+
 @torch.inference_mode()
 def evaluate(args):
-    ckpt, _ = resolve_checkpoint(args.checkpoint)
-    cfg, rl = load_env_cfg(TASK, play=True), load_rl_cfg(TASK)
+    ckpt, _ = resolve_checkpoint(args.checkpoint, him=args.him, noref=args.noref)
+    task = ((NOREF_HIM_TASK if args.him else NOREF_TASK) if args.noref
+            else (HIM_TASK if args.him else TASK))
+    cfg, rl = load_env_cfg(task, play=True), load_rl_cfg(task)
     n = args.trials
     cfg.scene.num_envs = n * 4
     cfg.seed = 73
@@ -45,9 +52,10 @@ def evaluate(args):
         for i, (order, velocity) in enumerate(groups):
             t.set_command(order[stage], *velocity, env_ids=slice(i*n, (i+1)*n))
         obs = env.get_observations()
-        assert obs["actor"].shape[-1] == ACTOR_DIM
-        torch.testing.assert_close(obs["actor"][:, :9], t.command)
-        torch.testing.assert_close(obs["actor"], obs["critic"][:, :ACTOR_DIM])
+        frame = current_frame(obs["actor"])
+        assert frame.shape[-1] == ACTOR_DIM
+        torch.testing.assert_close(frame[:, :9], t.command)
+        torch.testing.assert_close(frame, obs["critic"][:, :ACTOR_DIM])
         hips = []
         records = []
         raised_since_contact = torch.zeros(4*n, 4, device=args.device, dtype=torch.bool)
@@ -108,6 +116,8 @@ def evaluate(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--him", action="store_true")
+    parser.add_argument("--noref", action="store_true")
     parser.add_argument("--video", type=Path, help="Save first zero-speed trial as MP4")
     parser.add_argument("--trials", type=int, default=16)
     parser.add_argument("--device", default="cuda:0")

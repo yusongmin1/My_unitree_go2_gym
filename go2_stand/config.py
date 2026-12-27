@@ -131,6 +131,7 @@ def make_env(play=False, him=False):
         "steps": Reward(func=obj.stepping, weight=3.),
         "linear": Reward(func=obj.tracking, weight=2.5, params={"angular": False}),
         "yaw": Reward(func=obj.tracking, weight=1.5, params={"angular": True}),
+        "free_legs": Reward(func=obj.free_legs, weight=1.),
         "slip": Reward(func=obj.slip, weight=-.25),
         "wobble": Reward(func=obj.wobble, weight=-.045),
         "lin_vel_z": Reward(func=obj.lin_vel_z, weight=-2., params={"ramp_s": .2}),
