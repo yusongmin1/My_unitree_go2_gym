@@ -4,6 +4,10 @@
 
 SuperMimic trains a humanoid whole-body motion tracker with one differentiable world model, built on [mjlab](https://github.com/mujocolab/mjlab).
 
+## Go2 小跑与倒地恢复
+
+[Go2 训练和 Sim2Sim 使用说明](GO2_AMP.md) 包含 TO 默认 AMP 数据、连续速度指令、恢复课程和手柄操作。
+
 ## G1 走跑与倒地恢复
 
 新增的 [AMP 世界模型训练说明](AMP_WM.md) 使用本地 AMP_mjlab 的 G1 平地环境、PD 执行器和动作库，由 SuperMimic 的可微世界模型和 BPTT 训练策略。原有的动作跟踪任务仍使用下方入口。

@@ -1,4 +1,4 @@
-"""Run an AMP G1 .pt or ONNX policy with standalone MuJoCo on CPU."""
+"""Run an AMP G1 or Go2 .pt or ONNX policy with standalone MuJoCo on CPU."""
 
 from __future__ import annotations
 
@@ -19,15 +19,31 @@ if __package__ in (None, ""):
   sys.path.insert(0, str(PROJECT / "src"))
 
 
-def axis(x, deadzone):
-  return math.copysign(max(0, min(abs(x), 1) - deadzone) / (1 - deadzone), x)
+from supermimic.go2 import HEIGHT, LIMITS  # noqa: E402
+
+MAX_FORWARD = 3.5
+MAX_BACKWARD = 1.5
+MAX_LATERAL = 0.5
+MAX_YAW = 1.57
+SPEED_STEP = 0.5
 
 
-def stick_command(x, y, yaw, cap, deadzone):
-  forward = axis(-y, deadzone)
-  vx = forward * cap * (1 if forward >= 0 else 1.5 / 3.5)
-  vy = 0.0 if abs(vx) > 1 else -0.5 * axis(x, deadzone)
-  return vx, vy, -math.pi / 2 * axis(yaw, deadzone)
+def axis(value, deadzone):
+  """AMP_mjlab's continuous linear response outside the stick deadzone."""
+  if abs(value) <= deadzone:
+    return 0.0
+  fraction = (min(abs(value), 1.0) - deadzone) / (1.0 - deadzone)
+  return math.copysign(fraction, value)
+
+
+def stick_command(x, y, yaw, cap, deadzone=0.0, *, task="g1"):
+  # The reference Sim2Sim keeps all three command axes independent.
+  if deadzone:
+    x, y, yaw = (axis(v, deadzone) for v in (x, y, yaw))
+  if task == "go2":
+    return -y * cap, -x * LIMITS[1], -yaw * LIMITS[2]
+  limit = cap if y <= 0 else cap * (MAX_BACKWARD / MAX_FORWARD)
+  return -y * limit, -x * MAX_LATERAL, -yaw * MAX_YAW
 
 
 def ramp_axis(previous, target, step):
@@ -47,14 +63,21 @@ class Controls:
 
     self.pg = pg
     self.deadzone = args.deadzone
+    self.task = getattr(args, "task", "g1")
+    self.max_cap = LIMITS[0] if self.task == "go2" else MAX_FORWARD
     self.cap = args.max_speed
     self.axes = (args.lateral_axis, args.forward_axis, args.yaw_axis)
-    self.ramp_step = 0.02 / args.ramp_time if args.ramp_time else 1.0
+    self.ramp_step = 0.02 / args.ramp_time if args.ramp_time else 0.0
+    self.next_speed_change = 0.0
     self.stick = (0.0, 0.0, 0.0)
     self.forward = 0.0
-    pg.display.init()
     pg.joystick.init()
     self.pad = pg.joystick.Joystick(0) if pg.joystick.get_count() else None
+    # As in AMP_mjlab, use SDL's dummy display for a physical controller
+    # so the MuJoCo window can have focus without losing joystick events.
+    if self.pad and not args.virtual_pad:
+      os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    pg.display.init()
     self.prev = set()
     self.screen = None
     if self.pad:
@@ -66,10 +89,10 @@ class Controls:
       pg.font.init()
       self.screen = pg.display.set_mode((540, 212))
       self.slider = pg.Rect(20, 170, 500, 30)
-      pg.display.set_caption("G1 | Sim2Sim")
+      pg.display.set_caption(f"{self.task.upper()} | Sim2Sim")
       self.font = pg.font.Font(None, 24)
       print(
-        "Focus the G1 control window for WASD / Q E, [ ] speed, R reset, F fallen, Esc exit."
+        "Focus the control window for WASD / Q E, [ ] speed, R reset, F fallen, Esc exit."
       )
 
   def poll(self):
@@ -98,30 +121,46 @@ class Controls:
         return pad.get_axis(i) if i < pad.get_numaxes() else 0.0
 
       x, y, yaw = map(read_axis, self.axes)
+      if pad.get_numhats():
+        yaw = pad.get_hat(0)[0] or yaw
       buttons = {i for i in range(pad.get_numbuttons()) if pad.get_button(i)}
       pressed = buttons - self.prev
       self.prev = buttons
       quit_now |= {0, 1} <= buttons
       reset |= 1 in pressed
       fall |= 3 in pressed
-      change += (7 in pressed) - (6 in pressed)
-    self.cap = round(min(3.5, max(0.1, self.cap + 0.1 * change)), 4)
-    digital = [0, 0, pad.get_hat(0)[0] if pad and pad.get_numhats() else 0]
+      now = time.perf_counter()
+      if now >= self.next_speed_change and buttons & {6, 7}:
+        change += (7 in buttons) - (6 in buttons)
+        self.next_speed_change = now + 0.25
+    if change:
+      self.cap = min(self.max_cap, max(SPEED_STEP, self.cap + SPEED_STEP * change))
+      print(f"Max forward speed {self.cap:.2f} m/s")
+    digital = [0, 0, 0]
+    mouse_y = None
     if self.screen is not None:
       keys = pg.key.get_pressed()
       digital[0] = keys[pg.K_d] - keys[pg.K_a]
       digital[1] = keys[pg.K_s] - keys[pg.K_w]
-      digital[2] = keys[pg.K_e] - keys[pg.K_q] or digital[2]
+      digital[2] = keys[pg.K_e] - keys[pg.K_q]
       mx, my = pg.mouse.get_pos()
       if pg.mouse.get_pressed()[0] and self.slider.collidepoint(mx, my):
-        y = (self.slider.centerx - mx) / (self.slider.width / 2 - 1)
+        mouse_y = max(-1.0, (self.slider.centerx - mx) / (self.slider.width / 2 - 1))
+        mouse_y = min(1.0, mouse_y)
         digital[1] = 0
     self.forward = -y
-    self.stick = tuple(
-      ramp_axis(prev, key or axis(raw, self.deadzone), 0.02 if key else self.ramp_step)
-      for prev, raw, key in zip(self.stick, (x, y, yaw), digital, strict=True)
-    )
-    return stick_command(*self.stick, self.cap, 0), reset, fall, quit_now
+    # Analog axes go straight to the mapping by default. Only keyboard
+    # emulation or an explicit --ramp-time needs state between samples.
+    values = [axis(v, self.deadzone) for v in (x, y, yaw)]
+    if mouse_y is not None:
+      values[1] = mouse_y
+    for i, key in enumerate(digital):
+      if key or self.ramp_step:
+        values[i] = ramp_axis(
+          self.stick[i], key or values[i], 0.02 if key else self.ramp_step
+        )
+    self.stick = tuple(values)
+    return stick_command(*self.stick, self.cap, task=self.task), reset, fall, quit_now
 
   def hud(self, sim, vx):
     if self.screen is None:
@@ -162,7 +201,7 @@ def draw_arrows(scene, sim):
   ]:
     if scene.ngeom >= scene.maxgeom or np.linalg.norm(vec) < 1e-4:
       continue
-    base = sim.data.qpos[:3] + [0, 0, z]
+    base = sim.data.qpos[:3] + [0, 0, z * (0.55 if sim.go2 else 1)]
     geom = scene.geoms[scene.ngeom]
     scene.ngeom += 1
     kind = mj.mjtGeom.mjGEOM_ARROW
@@ -179,11 +218,12 @@ def draw_arrows(scene, sim):
 
 def parse_args(argv=None):
   p = argparse.ArgumentParser(description=__doc__)
+  p.add_argument("--task", choices=["g1", "go2"], default="g1")
   p.add_argument(
     "--policy",
     "--checkpoint",
     type=Path,
-    default=PROJECT / "logs/amp_g1_motion/latest.pt",
+    default=None,
   )
   p.add_argument(
     "--amp-root",
@@ -205,13 +245,13 @@ def parse_args(argv=None):
   p.add_argument("--lateral-axis", type=int, default=0)
   p.add_argument("--forward-axis", type=int, default=1)
   p.add_argument("--yaw-axis", type=int, default=3)
-  p.add_argument("--max-speed", type=float, default=3.5)
-  p.add_argument("--deadzone", type=float, default=0.05)
+  p.add_argument("--max-speed", type=float)
+  p.add_argument("--deadzone", type=float, default=0.15)
   p.add_argument(
     "--ramp-time",
     type=float,
-    default=0.4,
-    help="Seconds from center to full stick, 0 for direct analog input",
+    default=0.0,
+    help="Optional rise time in seconds, default 0 for direct analog input",
   )
   p.add_argument(
     "--command",
@@ -221,7 +261,7 @@ def parse_args(argv=None):
     help="Fixed command instead of interactive input",
   )
   p.add_argument("--mode", choices=["walk", "recovery"], default="walk")
-  p.add_argument("--initial-height", type=float, default=0.78)
+  p.add_argument("--initial-height", type=float)
   p.add_argument("--sim-dt", type=float, default=0.005)
   p.add_argument("--decimation", type=int, default=4)
   p.add_argument(
@@ -238,10 +278,26 @@ def parse_args(argv=None):
   p.add_argument("--realtime", action=argparse.BooleanOptionalAction, default=None)
   p.add_argument("--log-interval", type=float, default=1.0)
   args = p.parse_args(argv)
+  go2 = args.task == "go2"
+  max_cap = LIMITS[0] if go2 else MAX_FORWARD
+  if args.max_speed is None:
+    args.max_speed = max_cap
+  if args.initial_height is None:
+    args.initial_height = HEIGHT if go2 else 0.78
+  if args.policy is None:
+    args.policy = (
+      PROJECT / "logs" / ("amp_go2" if go2 else "amp_g1_motion") / "latest.pt"
+    )
+  if go2 and args.command and np.any(np.abs(args.command) > LIMITS):
+    p.error("Go2 command exceeds the (2 m/s, 1 m/s, 2 rad/s) limits")
   args.amp_root = args.amp_root.expanduser().resolve()
   args.policy = args.policy.expanduser().resolve()
   args.xml = (
-    (args.xml or args.amp_root / "src/assets/robots/unitree_g1/xmls/scene_g1.xml")
+    (
+      args.xml
+      or args.amp_root
+      / f"src/assets/robots/unitree_{args.task}/xmls/scene_{args.task}.xml"
+    )
     .expanduser()
     .resolve()
   )
@@ -264,12 +320,12 @@ def parse_args(argv=None):
     or args.sim_dt <= 0
     or not math.isclose(args.sim_dt * args.decimation, 0.02)
   ):
-    p.error("G1 requires --sim-dt times --decimation = 0.02 seconds")
+    p.error("AMP requires --sim-dt times --decimation = 0.02 seconds")
   if args.steps is not None and args.steps < 1:
     p.error("--steps must be positive")
   if not (
     0 <= args.deadzone < 1
-    and 0.1 <= args.max_speed <= 3.5
+    and SPEED_STEP <= args.max_speed <= max_cap
     and min(args.lateral_axis, args.forward_axis, args.yaw_axis) >= 0
     and 0 <= args.ramp_time < math.inf
   ):
@@ -291,16 +347,19 @@ def parse_args(argv=None):
 
 
 def run(args):
-  from supermimic.sim2sim import G1Sim2Sim, checkpoint_policy, onnx_policy
+  from supermimic.sim2sim import G1Sim2Sim, Go2Sim2Sim, checkpoint_policy, onnx_policy
 
   print(f"Policy {args.policy}")
   if args.policy.suffix.lower() == ".onnx":
-    policy = onnx_policy(args.policy, args.amp_root)
+    policy = onnx_policy(args.policy, args.amp_root, task=args.task)
   else:
-    policy = checkpoint_policy(args.policy, args.amp_root, args.export_onnx)
+    policy = checkpoint_policy(
+      args.policy, args.amp_root, args.export_onnx, task=args.task
+    )
     if args.export_onnx:
       return
-  sim = G1Sim2Sim(
+  cls = Go2Sim2Sim if args.task == "go2" else G1Sim2Sim
+  sim = cls(
     args.xml,
     policy,
     dt=args.sim_dt,
@@ -310,7 +369,7 @@ def run(args):
   )
   sim.command[:] = args.command or (0, 0, 0)
   print(
-    f"G1    PD 29    384 observations    50 Hz    physics {1 / args.sim_dt:g} Hz    delay {args.delay}"
+    f"{args.task.upper()}    PD {sim.dof}    {sim.history.size} observations    50 Hz    physics {1 / args.sim_dt:g} Hz    delay {args.delay}"
   )
   with contextlib.ExitStack() as stack:
     controls = Controls(args) if args.gamepad else None
@@ -322,8 +381,8 @@ def run(args):
 
       viewer = stack.enter_context(mjv.launch_passive(sim.model, sim.data))
       viewer.cam.type = mj.mjtCamera.mjCAMERA_TRACKING
-      viewer.cam.trackbodyid = sim.model.body("pelvis").id
-      viewer.cam.distance = 3.5
+      viewer.cam.trackbodyid = sim.model.body("trunk" if sim.go2 else "pelvis").id
+      viewer.cam.distance = 1.8 if sim.go2 else 3.5
       viewer.cam.azimuth = 120
       viewer.cam.elevation = -10
 
@@ -331,6 +390,7 @@ def run(args):
     count = 0
     deadline = time.perf_counter()
     next_log = 0.0
+    last_command = sim.command.copy()
     while args.steps is None or count < args.steps:
       if viewer and not viewer.is_running():
         break
@@ -361,9 +421,19 @@ def run(args):
         viewer.sync()
       if controls:
         controls.hud(sim, vx)
-      if sim.data.time >= next_log or count == args.steps:
+      if (
+        sim.data.time >= next_log
+        or count == args.steps
+        or (controls and not np.array_equal(sim.command, last_command))
+      ):
+        last_command[:] = sim.command
+        stick = (
+          f"stick_fwd={controls.forward:+.3f} cap={controls.cap:.2f} "
+          if controls
+          else ""
+        )
         print(
-          f"t={sim.data.time:.2f}s cmd={sim.command.round(2)} vx={vx:+.3f} m/s h={sim.data.qpos[2]:.3f} m xy={sim.data.qpos[:2].round(3)} {state}",
+          f"t={sim.data.time:.2f}s {stick}cmd={sim.command.round(3)} vx={vx:+.3f} m/s h={sim.data.qpos[2]:.3f} m xy={sim.data.qpos[:2].round(3)} {state}",
           flush=True,
         )
         next_log = sim.data.time + args.log_interval

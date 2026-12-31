@@ -1,4 +1,4 @@
-"""Launch the flat G1 AMP environment with SuperMimic dynamics and BPTT."""
+"""Launch the flat G1 or Go2 AMP environment with SuperMimic dynamics and BPTT."""
 
 import argparse
 import json
@@ -13,6 +13,14 @@ def main():
   parser.add_argument(
     "--amp-root",
     default=os.environ.get("AMP_MJLAB_ROOT", "~/lab/CodeGeeXProjects/AMP_mjlab"),
+  )
+  parser.add_argument("--task", choices=("g1", "go2"), default="g1")
+  parser.add_argument("--to-dir", default=os.getenv("GO2_TO_DATASETS", "~/TO/datasets"))
+  parser.add_argument(
+    "--recovery-fraction",
+    type=float,
+    choices=[0, 0.1, 0.2, 0.3, 0.4],
+    help="Go2 only: fix recovery share instead of using the curriculum",
   )
   parser.add_argument("--device", default="cuda:0")
   parser.add_argument("--num-envs", type=int, default=2048)
@@ -40,12 +48,21 @@ def main():
     metavar="CHECKPOINT",
     help="Evaluate unassisted standing from low Recovery frames",
   )
-  parser.add_argument(
-    "--log-dir", default="logs/amp_wm/" + datetime.now().strftime("%Y%m%d_%H%M%S")
-  )
+  parser.add_argument("--log-dir", default=None)
   args = parser.parse_args()
+  go2 = args.task == "go2"
+  if not go2 and args.recovery_fraction is not None:
+    parser.error("--recovery-fraction is Go2 only")
+  if args.log_dir is None:
+    args.log_dir = (
+      "logs/amp_go2"
+      if go2 and not args.eval_recovery
+      else ("logs/go2_eval/" if go2 else "logs/amp_wm/")
+      + datetime.now().strftime("%Y%m%d_%H%M%S")
+    )
+  args.to_dir = str(Path(args.to_dir).expanduser().resolve())
   root = Path(args.amp_root).expanduser().resolve()
-  if not (root / "src/tasks/amp_loco/config/g1/env_cfgs.py").is_file():
+  if not (root / f"src/tasks/amp_loco/config/{args.task}/env_cfgs.py").is_file():
     parser.error(f"Missing AMP_mjlab checkout at {root}")
   if (
     min(
@@ -75,15 +92,20 @@ def main():
 
   torch.manual_seed(args.seed)
   torch.set_float32_matmul_precision("high")
-  cfg = make_amp_cfg()
-  cfg.events.pop("push_robot", None)
-  if args.eval_recovery:
-    cfg.events.pop("recovery_assist_force")
-    cfg.curriculum.clear()
-    cfg.events["init_motion_loader"].params["delay_reset_env_ratio"] = 1.0
-    cfg.commands["twist"].rel_standing_envs = 1.0
+  if go2:
+    from supermimic.envs.go2_amp import make_go2_cfg
+
+    cfg = make_go2_cfg(args)
   else:
-    setup_training(cfg)
+    cfg = make_amp_cfg()
+    cfg.events.pop("push_robot", None)
+    if args.eval_recovery:
+      cfg.events.pop("recovery_assist_force")
+      cfg.curriculum.clear()
+      cfg.events["init_motion_loader"].params["delay_reset_env_ratio"] = 1.0
+      cfg.commands["twist"].rel_standing_envs = 1.0
+    else:
+      setup_training(cfg)
   cfg.scene.num_envs = args.num_envs
   cfg.seed = args.seed
   log_dir = Path(args.log_dir)
@@ -95,7 +117,7 @@ def main():
     for name, term in cfg.rewards.items()
     if "std" in term.params
   }
-  print(f"Reward std = {reward_std} | height reward only during recovery", flush=True)
+  print(f"Reward std = {reward_std} | task={args.task}", flush=True)
   (log_dir / "config.json").write_text(
     json.dumps({**vars(args), "reward_std": reward_std}, indent=2)
   )
@@ -107,7 +129,9 @@ def main():
       (log_dir / "recovery.json").write_text(result)
       print(result)
     else:
-      probe = make_probe_env(args.device, args.seed + 1)
+      probe = make_probe_env(
+        args.device, args.seed + 1, cfg=make_go2_cfg(args, probe=True) if go2 else None
+      )
       try:
         AmpRunner(env, args, log_dir, probe).run()
       finally:

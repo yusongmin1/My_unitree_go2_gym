@@ -45,16 +45,18 @@ class Recovery:
     return count, torch.where(count > 0, remaining, 0), terminal
 
 
-def static_context(env):
+def static_context(env, torso_name="torso_link"):
   """Read actual startup randomizations, including the wrapped motor tensors."""
   robot = env.scene["robot"]
   base = SimContext.from_env(env)
   context = base.read(env)
   # body_ipos is an absolute position, while the event ranges describe offsets.
   com = base.find("base_com")
-  torso = int(robot.indexing.body_ids[robot.body_names.index("torso_link")])
+  torso = int(robot.indexing.body_ids[robot.body_names.index(torso_name)])
   nominal = torch.as_tensor(env.sim.mj_model.body_ipos[torso], device=env.device)
   context[:, com] -= nominal / base.scale[com]
+  if torso_name == "trunk":
+    return context * 0.1
   masses = env.sim.model.body_mass[:, robot.indexing.body_ids.long()]
   relative_mass = masses / masses.mean(0).clamp_min(1e-6) - 1
   scales = []
@@ -94,22 +96,22 @@ def full_state(env):
 class AmpActor(nn.Module):
   """Four AMP frames in, one direct normalized joint-position command out."""
 
-  def __init__(self):
+  def __init__(self, dof=29):
     super().__init__()
     self.net = nn.Sequential(
-      nn.Linear(384, 512),
+      nn.Linear(4 * (9 + 3 * dof), 512),
       nn.ELU(),
       nn.Linear(512, 256),
       nn.ELU(),
       nn.Linear(256, 128),
       nn.ELU(),
-      nn.Linear(128, 29),
+      nn.Linear(128, dof),
     )
     self.register_buffer(
       "scale",
-      torch.tensor([0.5] * 3 + [1.0] * 6 + [1.0] * 29 + [0.1] * 29 + [1.0] * 29).repeat(
-        4
-      ),
+      torch.tensor(
+        [0.5] * 3 + [1.0] * 6 + [1.0] * dof + [0.1] * dof + [1.0] * dof
+      ).repeat(4),
     )
 
   def forward(self, obs):
@@ -127,11 +129,12 @@ CONTACT_TERMS = (
 
 
 def contact_features(state, command, recovering):
+  split = (state.shape[1] + 10) // 2
   return torch.cat(
     [
       state[:, :10],
-      state[:, 10:39],
-      state[:, 39:] * 0.1,
+      state[:, 10:split],
+      state[:, split:] * 0.1,
       command,
       recovering[:, None].float(),
     ],
@@ -171,6 +174,8 @@ def torso(aux, state, offset):
 class AmpWorldModelEnv:
   """BPTT adapter. Only the dynamics sees the physical context and applied force."""
 
+  dof = 29
+  frame_dim = 96
   critic_dim = 68 + 3 + 29 + 4
 
   def __init__(self, env, dynamics, representation, style, contact):
@@ -186,19 +191,27 @@ class AmpWorldModelEnv:
     self.offset = self.default_q.new_tensor([-0.0039635, 0, 0.044])
     self.down = self.default_q.new_tensor([0, 0, -1])
     self.noise = self.default_q.new_tensor(
-      [0.2] * 3 + [0.05] * 3 + [0.0] * 3 + [0.01] * 29 + [0.5] * 29 + [0.0] * 29
+      [0.2] * 3
+      + [0.05] * 3
+      + [0.0] * 3
+      + [0.01] * self.dof
+      + [0.5] * self.dof
+      + [0.0] * self.dof
     )
-    self.hips = torch.tensor([1, 2, 7, 8], device=env.device)
     self.weights = {k: v.weight for k, v in env.cfg.rewards.items()}
     self.std = {
       k: v.params["std"] for k, v in env.cfg.rewards.items() if "std" in v.params
     }
+    self._configure_rewards(env)
+
+  def _configure_rewards(self, env):
+    self.hips = torch.tensor([1, 2, 7, 8], device=env.device)
     self.height_ratio = env.cfg.rewards["track_root_height"].params[
       "delay_env_rew_ratio"
     ]
     # Upper bound for the mixed reward, including the capped hand bonus.
     self.max_step_reward = (
-      0.75 * representation.dt * (max(2.5, self.height_ratio) + 2) + 0.25 * 0.1
+      0.75 * self.representation.dt * (max(2.5, self.height_ratio) + 2) + 0.25 * 0.1
     )
 
   def _obs(self):
@@ -213,8 +226,8 @@ class AmpWorldModelEnv:
     )
     critic = torch.cat(
       [
-        self.state[:, :39],
-        self.state[:, 39:] * 0.1,
+        self.state[:, : 10 + self.dof],
+        self.state[:, 10 + self.dof :] * 0.1,
         self.command,
         self.previous,
         timers,
@@ -229,8 +242,8 @@ class AmpWorldModelEnv:
 
   def reset(self, start):
     self.history = start["history"]
-    self.command = self.history[:, -96 + 6 : -96 + 9]
-    self.previous = self.history[:, -29:]
+    self.command = self.history[:, -self.frame_dim + 6 : -self.frame_dim + 9]
+    self.previous = self.history[:, -self.dof :]
     self.state = self.representation.represent(start["state"])
     self.aux = self.representation.extract_aux_state(start["state"])
     self.static = start["static"]
@@ -238,8 +251,11 @@ class AmpWorldModelEnv:
     self.count = start["count"]
     self.remaining = start["remaining"]
     self.magnitude = start["magnitude"]
-    self.pos = torso(self.aux, self.state, self.offset)[0]
+    self._reset_reward_state()
     return self._obs()
+
+  def _reset_reward_state(self):
+    self.pos = torso(self.aux, self.state, self.offset)[0]
 
   def step(self, action):
     force = self.magnitude * (self.remaining > 0)
@@ -258,6 +274,18 @@ class AmpWorldModelEnv:
       self.count, self.remaining, self.eligible, fallen, torch.rand_like(force)
     )
     recovering = self.count > 0
+    reward = self._reward(aux, state, action, recovering, termination_prob)
+    cmd = self.command
+    q, vel = state[:, 10:].split(self.dof, dim=1)
+    frame = torch.cat(
+      [state[:, 7:10], state[:, 1:4], cmd, q - self.default_q, vel, action], -1
+    )
+    frame = frame + (torch.rand_like(frame) * 2 - 1) * self.noise
+    self.history = torch.cat([self.history[:, self.frame_dim :], frame], -1)
+    self.aux, self.state, self.previous = aux, state, action
+    return self._obs(), reward, termination_prob
+
+  def _reward(self, aux, state, action, recovering, termination_prob):
     pos, quat, linear, angular = torso(aux, state, self.offset)
     cmd = self.command
     target = quat_apply(
@@ -298,11 +326,5 @@ class AmpWorldModelEnv:
       + w["joint_acc_l2"] * ((vel - self.state[:, 39:]) / dt).square().sum(1)
       + w["is_terminated"] * termination_prob
     )
-    reward = self.style.reward(self.state[:, 10:], state[:, 10:], task * dt)
-    frame = torch.cat(
-      [state[:, 7:10], state[:, 1:4], cmd, q - self.default_q, vel, action], -1
-    )
-    frame = frame + (torch.rand_like(frame) * 2 - 1) * self.noise
-    self.history = torch.cat([self.history[:, 96:], frame], -1)
-    self.aux, self.state, self.pos, self.previous = aux, state, pos, action
-    return self._obs(), reward, termination_prob
+    self.pos = pos
+    return self.style.reward(self.state[:, 10:], state[:, 10:], task * dt)

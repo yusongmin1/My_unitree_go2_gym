@@ -1,4 +1,4 @@
-"""AMP motion prior and G1 collection for the SuperMimic WM/BPTT learners."""
+"""AMP motion prior and G1/Go2 collection for the SuperMimic WM/BPTT learners."""
 
 from __future__ import annotations
 
@@ -59,19 +59,24 @@ def expert_pairs(directory, dt, device):
 class Style(nn.Module):
   def __init__(self, env):
     super().__init__()
-    paths = env.cfg.events["init_motion_loader"].params
-    walk, recovery = [
-      expert_pairs(paths[key], env.step_dt, env.device)
-      for key in ("motion_dir", "recovery_dir")
-    ]
-    pairs = torch.cat([walk, recovery])
-    std, mean = torch.std_mean(pairs.reshape(-1, 58), dim=0)
+    self.bank = getattr(env, "bank", None)
+    if self.bank is None:
+      paths = env.cfg.events["init_motion_loader"].params
+      walk, recovery = [
+        expert_pairs(paths[key], env.step_dt, env.device)
+        for key in ("motion_dir", "recovery_dir")
+      ]
+      states = torch.cat([walk, recovery]).reshape(-1, 58)
+    else:
+      states = self.bank.frames[:, 13:]
+    std, mean = torch.std_mean(states, dim=0)
     self.register_buffer("mean", mean.repeat(2))
     self.register_buffer("std", std.clamp_min(0.1).repeat(2))
-    self.walk = self.normalize(walk)
-    self.recovery = self.normalize(recovery)
+    if self.bank is None:
+      self.walk = self.normalize(walk)
+      self.recovery = self.normalize(recovery)
     self.disc = Discriminator(
-      116, 0.1, [1024, 512, 256], env.device, task_reward_lerp=0.75
+      2 * states.shape[1], 0.1, [1024, 512, 256], env.device, task_reward_lerp=0.75
     )
 
   def normalize(self, pair):
@@ -83,7 +88,10 @@ class Style(nn.Module):
     def sample(pool, size):
       return pool[torch.randint(len(pool), (size,), device=pair.device)]
 
-    expert = torch.cat([sample(self.walk, len(pair) - n), sample(self.recovery, n)])
+    if self.bank is not None:
+      expert = self.normalize(self.bank.expert(len(pair)))
+    else:
+      expert = torch.cat([sample(self.walk, len(pair) - n), sample(self.recovery, n)])
     penalty = self.disc.compute_grad_pen(*expert.chunk(2, 1), lambda_=10)
     return (
       0.5
@@ -110,41 +118,53 @@ class AmpRunner:
     self.log_dir = log_dir
     self.writer = SummaryWriter(str(log_dir), flush_secs=10)
     device = env.device
-    self.curriculum = Curriculum()
-    env.amp_rank = torch.randperm(env.num_envs, device=device)
+    self.go2 = args.task == "go2"
+    if self.go2:
+      from supermimic.envs.go2_amp import Go2Curriculum, Go2WorldModelEnv
+
+      curriculum_cls, world_cls = Go2Curriculum, Go2WorldModelEnv
+      body, contacts = "trunk", ("self_collisions",)
+    else:
+      curriculum_cls, world_cls = Curriculum, AmpWorldModelEnv
+      body, contacts = "torso_link", CONTACT_TERMS
+      env.amp_rank = torch.randperm(env.num_envs, device=device)
+    self.curriculum = curriculum_cls()
+    self.dof = dof = world_cls.dof
+    self.frame_dim = world_cls.frame_dim
+    state_dim = 13 + 2 * dof
     robot = env.scene["robot"]
     action = env.action_manager.get_term("joint_pos")
-    self.static = static_context(env)
-    self.torso_id = int(robot.indexing.body_ids[robot.body_names.index("torso_link")])
+    self.static = static_context(env, body)
+    self.torso_id = int(robot.indexing.body_ids[robot.body_names.index(body)])
     self.assist = env.event_manager.get_term_cfg("recovery_assist_force").func
     self.had_pull = torch.zeros(env.num_envs, device=device, dtype=torch.bool)
-    self.contact_ids = [env.reward_manager.active_terms.index(k) for k in CONTACT_TERMS]
-    self.actor = AmpActor().to(device)
+    self.contact_ids = [env.reward_manager.active_terms.index(k) for k in contacts]
+    self.actor = AmpActor(dof).to(device)
     self.style = Style(env)
     self.contact = nn.Sequential(
-      nn.Linear(72, 256),
+      nn.Linear(14 + 2 * dof, 256),
       nn.ELU(),
       nn.Linear(256, 128),
       nn.ELU(),
-      nn.Linear(128, len(CONTACT_TERMS)),
+      nn.Linear(128, len(contacts)),
     ).to(device)
     self.aux_opt = torch.optim.Adam(
       [*self.style.parameters(), *self.contact.parameters()], lr=2e-4
     )
     self.rep = create_representation(
       "gencoord",
-      71,
-      29,
+      state_dim,
+      dof,
       env.step_dt,
       env.cfg.decimation,
       robot.data.default_joint_pos[0],
       "proprio",
       supervise_root_velocity=True,
     )
-    context_dim = self.static.shape[1] + 29 + 1
+    context_dim = self.static.shape[1] + dof + 1
     self.dynamics = Dynamics(
       self.rep,
-      29,
+      dof,
       context_dim,
       *extract_action_scale_offset(env),
       hidden_dims=(1024, 1024, 1024),
@@ -157,9 +177,7 @@ class AmpRunner:
       ),
       device,
     )
-    self.imagined = AmpWorldModelEnv(
-      env, self.dynamics, self.rep, self.style, self.contact
-    )
+    self.imagined = world_cls(env, self.dynamics, self.rep, self.style, self.contact)
     self.critic = build_mlp(self.imagined.critic_dim, (256, 128), 1).to(device)
     self.policy = ActorCriticPolicyLearner(
       self.actor,
@@ -171,11 +189,11 @@ class AmpRunner:
     schema = {
       k: FieldSpec(d)
       for k, d in {
-        "state": 71,
-        "action": 29,
+        "state": state_dim,
+        "action": dof,
         "sim_ctx": context_dim,
-        "frame": 96,
-        "contact": len(CONTACT_TERMS),
+        "frame": self.frame_dim,
+        "contact": len(contacts),
       }.items()
     }
     schema.update(
@@ -205,23 +223,27 @@ class AmpRunner:
       saved = torch.load(args.resume, weights_only=True, map_location=device)
       if "curriculum" not in saved or "critic" not in saved:
         raise ValueError("Resume requires a curriculum checkpoint with critic weights")
-      self.curriculum = Curriculum(**saved["curriculum"])
+      self.curriculum = curriculum_cls(**saved["curriculum"])
       for key, module in self.modules.items():
         module.load_state_dict(saved[key])
       for optimizer, state in zip(self.optimizers, saved["optimizers"], strict=True):
         optimizer.load_state_dict(state)
       self.steps = env.common_step_counter = saved["steps"]
       self.updates = saved["updates"]
+    if self.go2 and args.recovery_fraction is not None:
+      self.curriculum.index = round(10 * args.recovery_fraction)
+      if self.curriculum.index and self.curriculum.recovery_start is None:
+        self.curriculum.recovery_start = self.steps
     self.curriculum.apply(env)
     self.assist.current_force = self.curriculum.force(self.steps)
     self.obs, _ = env.reset()
     if (
       tuple(action.target_names) != tuple(robot.joint_names)
-      or self.obs["actor"].shape[1] != 384
+      or self.obs["actor"].shape[1] != 4 * self.frame_dim
     ):
-      raise ValueError("Expected G1 29-DoF joint order and four 96-wide AMP frames")
+      raise ValueError("Unexpected AMP action order or observation width")
     print(
-      f"WM + BPTT + critic | steps={self.steps} | PD 29 | context={context_dim} | push disabled | {self.curriculum.stage}",
+      f"WM + BPTT + critic | steps={self.steps} | PD {dof} | context={context_dim} | push disabled | {self.curriculum.stage}",
       flush=True,
     )
 
@@ -233,18 +255,18 @@ class AmpRunner:
     states, actions, stats = [], [], []
     for _ in range(n):
       state = full_state(env)
-      frame = self.obs["actor"][:, -96:].clone()
+      frame = self.obs["actor"][:, -self.frame_dim :].clone()
       count = tm._delay_counters.clone()
       eligible = tm._delay_env_mask.clone()
       remaining = self.assist._remaining.clone()
       # mjlab writes the next step's force AFTER integration, so read it now.
       force = env.sim.data.xfrc_applied[:, self.torso_id, 2].clone()
-      context = transition_context(self.static, frame[:, -29:], force)
+      context = transition_context(self.static, frame[:, -self.dof :], force)
       sigma = max(0.08, 0.2 - 0.12 * self.steps / 120000)
       self.assist.current_force = self.curriculum.force(self.steps + 1)
-      action = (self.actor(self.obs) + sigma * torch.randn_like(frame[:, -29:])).clamp(
-        -6, 6
-      )
+      action = (
+        self.actor(self.obs) + sigma * torch.randn_like(frame[:, -self.dof :])
+      ).clamp(-6, 6)
       self.obs, reward, done, timeout, _ = env.step(action)
       # DelayedTerminationManager otherwise carries a stale count over timeouts.
       tm._delay_counters.masked_fill_(timeout, 0)
@@ -340,7 +362,7 @@ class AmpRunner:
       dict(
         history=history["frame"].flatten(1),
         state=current["state"],
-        static=current["sim_ctx"][:, :-30],
+        static=current["sim_ctx"][:, : -self.dof - 1],
         eligible=current["eligible"],
         count=current["count"],
         remaining=current["remaining"],
@@ -402,7 +424,9 @@ class AmpRunner:
         rates = probe_locomotion(self.probe, self.actor)
         for name, rate in rates.items():
           self.writer.add_scalar("probe/" + name, rate, self.steps)
-        if self.curriculum.observe(rates, self.steps):
+        if not (
+          self.go2 and args.recovery_fraction is not None
+        ) and self.curriculum.observe(rates, self.steps):
           self.curriculum.apply(self.env)
           self.assist.current_force = self.curriculum.force(self.steps)
           self.save(f"start_{self.curriculum.stage.name}.pt")
@@ -450,12 +474,13 @@ class AmpRunner:
 def evaluate_recovery(env, path):
   """One attempt per initially fallen env. Never score post-reset states."""
   saved = torch.load(path, map_location=env.device, weights_only=True)
-  actor = AmpActor().to(env.device).eval()
+  go2 = hasattr(env, "bank")
+  actor = AmpActor(12 if go2 else 29).to(env.device).eval()
   actor.load_state_dict(saved["actor"])
   obs, _ = env.reset()
   data = env.scene["robot"].data
   ground = env.scene.env_origins[:, 2]
-  fallen = (data.root_link_pos_w[:, 2] - ground < 0.4) & (
+  fallen = (data.root_link_pos_w[:, 2] - ground < (0.28 if go2 else 0.4)) & (
     data.projected_gravity_b[:, 2] > -0.5
   )
   active = fallen.clone()
@@ -466,7 +491,7 @@ def evaluate_recovery(env, path):
     active &= ~(done | timeout)
     standing = (
       active
-      & (data.root_link_pos_w[:, 2] - ground > 0.64)
+      & (data.root_link_pos_w[:, 2] - ground > (0.22 if go2 else 0.64))
       & (data.projected_gravity_b[:, 2] < -0.9)
       & (data.root_link_lin_vel_w[:, 2].abs() < 0.5)
       & (env.scene["feet_ground_contact"].data.found > 0).any(dim=1)

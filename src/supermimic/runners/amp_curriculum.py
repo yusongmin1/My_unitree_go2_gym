@@ -190,7 +190,19 @@ def setup_training(cfg):
   cfg.curriculum.clear()
 
 
-def make_probe_env(device, seed):
+GO2_PROBES = {
+  "stand": (0.0, 0.0, 0.0),
+  "walk": (0.6, 0.0, 0.0),
+  "forward_max": (2.0, 0.0, 0.0),
+  "backward": (-0.6, 0.0, 0.0),
+  "left": (0.0, 0.6, 0.0),
+  "right": (0.0, -0.6, 0.0),
+  "yaw_left": (0.0, 0.0, 1.0),
+  "yaw_right": (0.0, 0.0, -1.0),
+}
+
+
+def make_probe_env(device, seed, *, cfg=None):
   from mjlab.envs import ManagerBasedRlEnv
   from src.tasks.amp_loco.mdp.command import (
     AmpUniformVelocityCommand,
@@ -199,17 +211,21 @@ def make_probe_env(device, seed):
 
   from supermimic.envs.amp_world_model import make_amp_cfg
 
+  go2 = cfg is not None
+  commands = list(GO2_PROBES.values()) if go2 else [(s, 0.0, 0.0) for s in SPEEDS]
+
   class ProbeCommand(AmpUniformVelocityCommand):
     def _resample_command(self, env_ids):
-      targets = self.vel_command_b.new_tensor(SPEEDS)
-      self.vel_command_b[env_ids, 0] = targets[env_ids % len(SPEEDS)]
+      targets = self.vel_command_b.new_tensor(commands)
+      self.vel_command_b[env_ids] = targets[env_ids % len(commands)]
 
   class ProbeCfg(AmpUniformVelocityCommandCfg):
     def build(self, env):
       return ProbeCommand(self, env)
 
-  cfg = make_amp_cfg()
-  cfg.scene.num_envs = 64 * len(SPEEDS)
+  if cfg is None:
+    cfg = make_amp_cfg()
+  cfg.scene.num_envs = 64 * len(commands)
   cfg.seed = seed
   cfg.curriculum.clear()
   for name in ("push_robot", "recovery_assist_force", "init_motion_loader"):
@@ -225,7 +241,9 @@ def make_probe_env(device, seed):
       lin_vel_x=(0.0, 2.0), lin_vel_y=(0.0, 0.0), ang_vel_z=(0.0, 0.0)
     ),
   )
-  return ManagerBasedRlEnv(cfg=cfg, device=device)
+  env = ManagerBasedRlEnv(cfg=cfg, device=device)
+  env.go2_probe = go2
+  return env
 
 
 @torch.no_grad()
@@ -237,17 +255,35 @@ def probe_locomotion(env, actor):
   steps = round(5 / env.step_dt)
   settle = round(1 / env.step_dt)
   error = torch.zeros(env.num_envs, device=env.device)
+  go2 = getattr(env, "go2_probe", False)
+  min_height = 0.18 if go2 else 0.58
+  yaw_error = torch.zeros_like(error)
   valid = torch.ones_like(error, dtype=torch.bool)
-  target = env.command_manager.get_command("twist")[:, 0].clone()
+  target = env.command_manager.get_command("twist").clone()
   for k in range(steps):
     obs, _, done, truncated, _ = env.step(actor(obs))
     height = data.root_link_pos_w[:, 2] - env.scene.env_origins[:, 2]
     valid &= (
-      ~(done | truncated) & (height > 0.58) & (-data.projected_gravity_b[:, 2] > 0.75)
+      ~(done | truncated)
+      & (height > min_height)
+      & (-data.projected_gravity_b[:, 2] > 0.75)
     )
     if k >= settle:
       velocity = data.root_link_lin_vel_b
-      error += ((velocity[:, 0] - target).square() + velocity[:, 1].square()).sqrt()
+      if go2:
+        error += (velocity[:, :2] - target[:, :2]).norm(dim=1)
+        yaw_error += (data.root_link_ang_vel_w[:, 2] - target[:, 2]).abs()
+      else:
+        error += (
+          (velocity[:, 0] - target[:, 0]).square() + velocity[:, 1].square()
+        ).sqrt()
+  if go2:
+    xy_tol = error.new_tensor([0.2, 0.35, 0.7, 0.35, 0.35, 0.35, 0.3, 0.3])
+    valid &= yaw_error / (steps - settle) < 0.5
+    passed = valid.view(-1, len(GO2_PROBES)) & (
+      (error / (steps - settle)).view(-1, len(GO2_PROBES)) < xy_tol
+    )
+    return dict(zip(GO2_PROBES, passed.float().mean(0).tolist(), strict=True))
   mean_error = (error / (steps - settle)).view(-1, len(SPEEDS))
   passed = valid.view_as(mean_error) & (
     mean_error < error.new_tensor([0.20, 0.35, 0.70])

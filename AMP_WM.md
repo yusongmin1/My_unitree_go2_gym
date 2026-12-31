@@ -14,7 +14,7 @@ python -u src/supermimic/scripts/train_amp.py --num-envs 2048
 
 默认按时间在 `logs/amp_wm/` 下创建目录。每 4 个控制步更新一次，世界模型每轮取 6 批、每批 2048 条 12 步序列。回放达到 320 帧后，策略开始在世界模型中展开 32 步（0.64 秒），通过 BPTT 更新，在预测末端用 Critic 估计长期回报。Critic 只在训练中使用。默认总预算为每个环境 240 万控制步。没有 PPO、策略比率裁剪或参考动作残差。
 
-本次在 `logs/amp_g1_motion/` 从零开始训练，策略、世界模型、判别器和优化器均重新初始化。前两版日志和权重保存在 `logs/amp_g1_tracking/` 和 `logs/amp_g1_curriculum/`。本次后台训练由用户级 systemd 服务管理。查看日志、指标和状态可分别使用以下命令。
+本次在 `logs/amp_g1_motion/` 从零开始训练，策略、世界模型、判别器和优化器均重新初始化。PLAY 和 Sim2Sim 默认读取该目录中的 `latest.pt`。本次后台训练由用户级 systemd 服务管理。查看日志、指标和状态可分别使用以下命令。
 
 ```bash
 tail -f logs/amp_g1_motion/train.log
@@ -27,8 +27,6 @@ systemctl --user status supermimic-amp_g1_motion.service
 ```bash
 python -u src/supermimic/scripts/train_amp.py --resume logs/amp_g1_motion/latest.pt
 ```
-
-旧训练目录 `logs/amp_g1_wm/` 已保留，其权重仍可显式指定用于回放。旧权重不含 Critic 和课程状态，不能用于新版续训。
 
 ## 按实测表现切换课程
 
@@ -46,6 +44,8 @@ python -u src/supermimic/scripts/train_amp.py --resume logs/amp_g1_motion/latest
 训练中 75% 的环境保留上表的命令采样和 20 秒时限。其余 25% 使用短回合，专门补充走跑中的状态和动作。这些环境与倒地恢复环境互斥，每局从 WalkandRun 的前进帧初始化，前进指令取该帧沿骨盆朝向的水平速度。前两阶段只取 0.35 到 1.0 m/s 的步行帧，从 run 阶段开始一半取 1.3 到 2.5 m/s 的跑步帧。短回合在 48 到 80 个控制步后超时，按原有方式屏蔽跨重置序列。动作库只提供初始状态，之后的 PD 目标由策略直接输出。评估与 PLAY 不使用短回合。
 
 世界模型的监督训练额外拟合仿真测得的骨盆三轴线速度，误差归一化尺度 0.1 m/s。策略奖励没有增加。日志中的 `Loss/root_vel` 为速度均方误差，`wm/forward_windows` 是平均前进速度超过 0.3 m/s 的训练窗口比例，`sim/forward_fraction` 和 `sim/single_support` 分别记录训练时前进帧与单脚接触的占比。以上统计含运动初始化和探索噪声，自主起步能力以独立评估为准。
+
+此前固定旧策略第 25026 步的权重，在 1024 个环境中对照两种采样方式。第 900 个采集步抽取 8192 个窗口，前进窗口占比从 0.90% 提高到 19.87%。旧训练第 26002 步的站立、步行和跑速测试分别通过 64、0、0 个环境，新训练第 26001 步三项均通过 64 个环境。新训练同时改了采样、速度监督和初始化，未分别测量三者对最终通过率的贡献。
 
 每 2000 个控制步（`--probe-interval`）进行一次独立的 MuJoCo 评估，每项 64 个环境，从默认站姿出发，保留物理随机化和电机延迟，关闭上拉、推扰、探索和传感器噪声。每次持续 5 秒，要求全程无重置、骨盆高度高于 0.58 m、骨盆竖直轴朝上分量大于 0.75。后 4 秒的平均水平速度误差须低于对应阈值。
 
@@ -121,7 +121,9 @@ python src/supermimic/scripts/sim2sim_gamepad.py
 | 随机切换到静止倒地姿态 | Y | F |
 | 退出 | A+B | Esc |
 
-摇杆在 0.05 死区外按偏转量线性调速，回中立即清零指令。默认从零到满推用 0.4 秒，`--ramp-time 0` 可关闭加速限制。键盘和方向键按住 1 秒达到满值。按住面板底部滑条可连续选择前后速度，左侧后退、右侧前进，松开恢复手柄或键盘输入。LB/RB 或方括号每次调整前进上限 0.1 m/s，范围为 0.1 到 3.5 m/s。后退上限按前进上限的 1.5/3.5 缩放。当前后速度指令绝对值超过 1 m/s 时，横移指令自动归零。
+实体摇杆沿用 AMP_mjlab 的 G1 Sim2Sim 映射，默认在 0.15 死区外直接线性调速，保持偏转即可保持对应指令，回中清零。前进上限默认 3.5 m/s，前推读数 0.32、0.49、0.66、0.83 分别对应 0.7、1.4、2.1、2.8 m/s。LB/RB 或方括号每次调整上限 0.5 m/s，范围为 0.5 到 3.5 m/s。后退上限按前进上限的 1.5/3.5 缩放。横移和转向独立调节，最大分别为 0.5 m/s 和 1.57 rad/s。训练时前后速度超过 1 m/s 会关闭横移，独立仿真允许同时给出这两个指令。
+
+按键盘方向控制键 1 秒达到满值。按住面板底部滑条可连续选择前后速度，左侧后退、右侧前进，松开恢复手柄或键盘输入。需要限制快速推杆时的加速幅度可指定 `--ramp-time 0.4`。
 
 MuJoCo 窗口右上角显示前后轴偏转量 `Stick fwd`、速度上限 `Speed cap`、目标速度 `Target vx` 和机身坐标系实测速度 `Actual vx`。默认轴号为 `--lateral-axis 0 --forward-axis 1 --yaw-axis 3`。画面上层箭头为目标速度和转速，下层为实测值。
 
@@ -131,8 +133,8 @@ MuJoCo 窗口右上角显示前后轴偏转量 `Stick fwd`、速度上限 `Speed
 # 键鼠面板和手柄，初始前进速度上限 1 m/s
 python src/supermimic/scripts/sim2sim_gamepad.py --virtual-pad --max-speed 1
 
-# 直接跟随摇杆，保留 5% 死区
-python src/supermimic/scripts/sim2sim_gamepad.py --max-speed 1 --ramp-time 0
+# 缩小摇杆死区至 5%，前进上限 1 m/s
+python src/supermimic/scripts/sim2sim_gamepad.py --max-speed 1 --deadzone 0.05
 
 # 固定速度，依次为前进、左移、逆时针偏航，单位为 m/s、m/s、rad/s
 python src/supermimic/scripts/sim2sim_gamepad.py --command 0.6 0 0

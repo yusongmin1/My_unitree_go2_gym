@@ -16,47 +16,56 @@ from supermimic.sim2sim import (
 )
 
 
-def test_stick_signs_deadzone_and_fast_lateral_lock():
+def test_amp_stick_signs_deadzone_and_independent_axes():
   assert stick_command(0.1, -0.1, 0, 3.5, 0.15) == (0, 0, 0)
-  assert stick_command(-1, -1, -1, 3.5, 0.15) == (3.5, 0, np.pi / 2)
+  assert stick_command(-1, -1, -1, 3.5, 0.15) == (3.5, 0.5, 1.57)
   assert stick_command(0, 1, 0, 3.5, 0.15) == (-1.5, 0, 0)
-  assert stick_command(1, 0, 1, 0.5, 0.15) == (0, -0.5, -np.pi / 2)
+  assert stick_command(1, 0, 1, 0.5, 0.15) == (0, -0.5, -1.57)
+  assert stick_command(0.575, -0.575, 0.575, 3.5, 0.15) == pytest.approx(
+    (1.75, -0.25, -0.785)
+  )
 
 
 def test_continuous_gamepad_keyboard_and_mouse(monkeypatch):
   monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
   pg = pytest.importorskip("pygame")
   axes = [0.0, 0.0, 0.0, 0.0]
+  buttons = set()
   pad = SimpleNamespace(
     init=lambda: None,
     get_name=lambda: "test",
     get_numaxes=lambda: 4,
     get_axis=axes.__getitem__,
     get_numhats=lambda: 0,
-    get_numbuttons=lambda: 0,
+    get_numbuttons=lambda: 8,
+    get_button=buttons.__contains__,
   )
   monkeypatch.setattr(pg.joystick, "get_count", lambda: 1)
   monkeypatch.setattr(pg.joystick, "Joystick", lambda i: pad)
   args = SimpleNamespace(
-    deadzone=0.05,
+    deadzone=0.15,
     max_speed=1.0,
     lateral_axis=0,
     forward_axis=1,
     yaw_axis=3,
-    ramp_time=0.4,
+    ramp_time=0.0,
     virtual_pad=True,
   )
   ctrl = Controls(args)
   try:
-    for fraction in (0.25, 0.5, 0.75, 1.0):
-      axes[1] = -(0.05 + 0.95 * fraction)
-      for _ in range(20):
-        cmd, *_ = ctrl.poll()
-      assert cmd[0] == pytest.approx(fraction)
+    for fraction in [*np.linspace(0, 1, 101), 0.43, 0.43, 0.1, 0.82]:
+      axes[1] = -(0.15 + 0.85 * fraction)
+      assert ctrl.poll()[0][0] == pytest.approx(fraction)
+    buttons.add(7)
+    assert ctrl.poll()[0][0] == pytest.approx(1.5 * 0.82)
+    buttons.clear()
+    ctrl.cap = 1.0
     axes[1] = 0
     assert ctrl.poll()[0][0] == 0
+    ctrl.ramp_step = 0.05
     axes[1] = -1
     assert ctrl.poll()[0][0] == pytest.approx(0.05)
+    ctrl.ramp_step = 0
     axes[1] = 0
     ctrl.poll()
     keys = {k: 0 for k in (pg.K_d, pg.K_a, pg.K_s, pg.K_w, pg.K_e, pg.K_q)}
@@ -71,7 +80,7 @@ def test_continuous_gamepad_keyboard_and_mouse(monkeypatch):
     )
     for _ in range(20):
       cmd, *_ = ctrl.poll()
-    assert 0.45 < cmd[0] < 0.5
+    assert cmd[0] == pytest.approx(125 / 249)
   finally:
     pg.quit()
 
